@@ -16,6 +16,7 @@ import (
 	"coop/internal/config"
 	"coop/internal/hub"
 	"coop/internal/toolbox"
+	"coop/internal/work"
 )
 
 // isToolsCmd matches "coop tools …". Like hook, peek and judge, it is
@@ -405,16 +406,32 @@ func newToolboxCmd(cfgPath string) (func(dir, cmd string) string, error) {
 // shimmed. On a fresh clone that is empty, because Prepare has not
 // finished building; the next session on that repo gets the full set. A
 // grant arriving a session later than the declaration is the right way
-// round, since the alternative is a grant with no shim behind it.
+// round, since the alternative is a grant with no shim behind it. The
+// coop work grants follow them unconditionally (see sessionGrants).
 func sessionSettingsPath(repo, exe string) string {
-	p := toolbox.SettingsPath(repo)
+	return writeSessionSettings(toolbox.SettingsPath(repo), repo, exe)
+}
+
+// writeSessionSettings is sessionSettingsPath with the path already
+// resolved. Split out so a test can aim it at a temp dir: SettingsPath
+// comes from the password database, which no environment variable moves.
+func writeSessionSettings(p, repo, exe string) string {
 	if p == "" {
 		return ""
 	}
-	if err := hub.WriteSessionSettings(p, exe, toolbox.Grants(repo)); err != nil {
+	if err := hub.WriteSessionSettings(p, exe, sessionGrants(repo), work.BareGrants()...); err != nil {
 		return "" // fail open: the caller falls back to the global file
 	}
 	return p
+}
+
+// sessionGrants is everything a session on repo may run unprompted: the
+// repo's shimmed toolbox grants, then the coop work verbs. The work grants
+// need no shim and no declaration — coop is the binary writing the file —
+// so they are the same for every repo, and the global hooks-settings.json
+// carries them too, for sessions this file is never written for.
+func sessionGrants(repo string) []string {
+	return append(toolbox.Grants(repo), work.Grants()...)
 }
 
 // appendBuildLog records a failed prepare. The TUI has no room for a
@@ -478,8 +495,11 @@ func toolsGrants(repo string, stdout, stderr io.Writer) int {
 		return 1
 	}
 	granted := toolbox.Grants(repo)
-	for _, body := range granted {
-		fmt.Fprintln(stdout, hub.BashRule(body))
+	// The toolbox rules, then the coop work ones every launched session
+	// gets — the same sessionGrants and SessionRules the writer uses, so
+	// this cannot list something the injected file does not say.
+	for _, rule := range hub.SessionRules(sessionGrants(repo), work.BareGrants()) {
+		fmt.Fprintln(stdout, rule)
 	}
 
 	// Declared "allow" that Grants filtered out: the shim is not there

@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"reflect"
 	"testing"
 )
 
@@ -80,6 +81,50 @@ func TestWriteSessionSettingsCarriesGrants(t *testing.T) {
 	// Grants must not cost the session its status tier.
 	if len(s.Hooks) != len(hookEvents) {
 		t.Errorf("hooks for %d events, want %d", len(s.Hooks), len(hookEvents))
+	}
+}
+
+// Exact bodies follow the wildcard ones, rendered without the trailing
+// " *", so a bare invocation is covered whether or not the matcher lets
+// the wildcard form match zero arguments.
+func TestWriteSessionSettingsExactRules(t *testing.T) {
+	for name, tc := range map[string]struct {
+		allow, exact []string
+		want         []string
+	}{
+		"both":       {[]string{"go", "coop work ls"}, []string{"coop work ls"}, []string{"Bash(go *)", "Bash(coop work ls *)", "Bash(coop work ls)"}},
+		"exact only": {nil, []string{"coop work claims"}, []string{"Bash(coop work claims)"}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			path := filepath.Join(t.TempDir(), "settings.json")
+			if err := WriteSessionSettings(path, "/home/user/bin/coop", tc.allow, tc.exact...); err != nil {
+				t.Fatal(err)
+			}
+			raw, err := os.ReadFile(path)
+			if err != nil {
+				t.Fatal(err)
+			}
+			var s struct {
+				Permissions struct {
+					Allow []string `json:"allow"`
+				} `json:"permissions"`
+			}
+			if err := json.Unmarshal(raw, &s); err != nil {
+				t.Fatal(err)
+			}
+			if !reflect.DeepEqual(s.Permissions.Allow, tc.want) {
+				t.Errorf("allow = %v, want %v", s.Permissions.Allow, tc.want)
+			}
+			if got := SessionRules(tc.allow, tc.exact); !reflect.DeepEqual(got, tc.want) {
+				t.Errorf("SessionRules = %v, want what the file says: %v", got, tc.want)
+			}
+		})
+	}
+}
+
+func TestBashExactRule(t *testing.T) {
+	if got := BashExactRule("coop work ls"); got != "Bash(coop work ls)" {
+		t.Errorf("got %q", got)
 	}
 }
 

@@ -1,6 +1,6 @@
 ---
 name: init
-description: Use when setting up coop's toolbox for a repo - reads the repo's toolchain, asks all-in vs tools-only, and authors .coop/tools.Dockerfile and .coop/toolbox.json, whose "allow" flags coop turns into the Bash permission grants it injects into the sessions it launches. Triggers on "set up coop", "coop init", "initialize the toolbox", "allowlist the container tools", or a repo with no .coop/ whose tooling should come from a container.
+description: Use when setting up coop's toolbox for a repo - reads the repo's toolchain, asks all-in vs tools-only, and authors .coop/tools.Dockerfile and .coop/toolbox.json, whose "allow" flags coop turns into the Bash permission grants it injects into the sessions it launches. Triggers on "set up coop", "coop init", "initialize the toolbox", "allowlist the container tools", or a repo with no .coop/tools.Dockerfile whose tooling should come from a container.
 ---
 
 # Initialize a repo's coop toolbox

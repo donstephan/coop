@@ -1,6 +1,6 @@
 {
   "name": "coop",
-  "description": "Set up a repo's coop toolbox: read its toolchain, author .coop/tools.Dockerfile",
+  "description": "coop's workflow skills (brainstorm, plan, sdd, tdd, ledger) and toolbox setup (init)",
   "version": "1.0.0",
   "author": {
     "name": "coop"

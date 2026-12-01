@@ -56,7 +56,12 @@ func WriteHookSettings(path, exe string) error {
 // blocked Bash call into an executed one, the Bash(<tool> *) wildcard
 // form matches, and hooks and permissions coexist in one file with the
 // hooks still firing.
-func WriteSessionSettings(path, exe string, allow []string) error {
+//
+// exact bodies are rendered with BashExactRule after the wildcard ones, for
+// commands legitimately run with no arguments: whether Bash(<body> *) also
+// matches a bare <body> is not something coop has verified, and granting
+// both forms means the question never has to be answered.
+func WriteSessionSettings(path, exe string, allow []string, exact ...string) error {
 	type hookCmd struct {
 		Type    string `json:"type"`
 		Command string `json:"command"`
@@ -74,11 +79,7 @@ func WriteSessionSettings(path, exe string, allow []string) error {
 	doc := map[string]any{"hooks": hooks}
 	// Omitted entirely rather than written empty: a session on a repo with
 	// no grants must look exactly like a session from before this existed.
-	if len(allow) > 0 {
-		rules := make([]string, 0, len(allow))
-		for _, body := range allow {
-			rules = append(rules, BashRule(body))
-		}
+	if rules := SessionRules(allow, exact); len(rules) > 0 {
 		doc["permissions"] = map[string]any{"allow": rules}
 	}
 	raw, err := json.MarshalIndent(doc, "", "  ")
@@ -97,6 +98,26 @@ func WriteSessionSettings(path, exe string, allow []string) error {
 // would let the two drift and make the debug aid quietly wrong.
 func BashRule(body string) string {
 	return "Bash(" + body + " *)"
+}
+
+// BashExactRule renders a body as the rule matching that command with no
+// arguments at all.
+func BashExactRule(body string) string {
+	return "Bash(" + body + ")"
+}
+
+// SessionRules is the allow list WriteSessionSettings writes, in order:
+// the wildcard rules, then the exact ones. Exported so `coop tools grants`
+// prints the writer's own list rather than re-rendering it.
+func SessionRules(allow, exact []string) []string {
+	var rules []string
+	for _, body := range allow {
+		rules = append(rules, BashRule(body))
+	}
+	for _, body := range exact {
+		rules = append(rules, BashExactRule(body))
+	}
+	return rules
 }
 
 // WithHookSettings appends the --settings flag to claudeCmd, which may

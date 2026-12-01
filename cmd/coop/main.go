@@ -19,6 +19,7 @@ import (
 	"coop/internal/hub"
 	"coop/internal/skills"
 	"coop/internal/tui"
+	"coop/internal/work"
 )
 
 // hubBase seeds hub session names: "roost", then "roost-2", "roost-3",
@@ -208,6 +209,16 @@ func main() {
 		os.Exit(runToolsCLI(os.Args[1:], os.Stdout, os.Stderr))
 	}
 
+	// Capture is called from inside sessions and must not pay for a TUI.
+	if isWorkCmd(os.Args[1:]) {
+		cwd, err := os.Getwd()
+		if err != nil {
+			fmt.Fprintf(os.Stderr, "coop work: %v\n", err)
+			os.Exit(1)
+		}
+		os.Exit(runWorkCLI(os.Args[1:], cwd, time.Now, os.Stdout, os.Stderr))
+	}
+
 	socket := flag.String("socket", envOr("COOP_SOCKET", "coop"),
 		"tmux socket name (tmux -L)")
 	cmds := flag.String("allowed-cmds", envOr("COOP_ALLOWED_CMDS", hub.DefaultAllowedCmds),
@@ -278,14 +289,17 @@ func main() {
 	if exeErr != nil {
 		fmt.Fprintln(os.Stderr, "coop: own path:", exeErr)
 	}
-	// The fallback settings file: coop hook on every event and no grants,
-	// for a session whose repo has no toolbox to derive them from. Written
-	// once here, as before. Best-effort — a failed write just means new
-	// sessions run on the title fallback, same as before the upgrade.
+	// The fallback settings file: coop hook on every event plus the coop
+	// work capture grants, and nothing repo-specific, for a session whose
+	// repo has no toolbox to derive tool grants from. The work grants need
+	// no shim behind them, so every session coop launches gets them
+	// whichever file it is handed. Written once here, as before.
+	// Best-effort — a failed write just means new sessions run on the
+	// title fallback, same as before the upgrade.
 	globalSettings := ""
 	if *hooks && exeErr == nil {
 		if p := hub.DefaultHookSettingsPath(); p != "" {
-			if werr := hub.WriteHookSettings(p, exe); werr == nil {
+			if werr := hub.WriteSessionSettings(p, exe, work.Grants(), work.BareGrants()...); werr == nil {
 				globalSettings = p
 			} else {
 				fmt.Fprintln(os.Stderr, "coop: hook settings:", werr)

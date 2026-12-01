@@ -1,6 +1,7 @@
 // Package skills ships the Claude Code plugin coop injects into the
-// sessions it launches — one skill, coop:init, that authors a repo's
-// .coop/tools.Dockerfile.
+// sessions it launches — coop's workflow skills (brainstorm, plan, sdd,
+// tdd, ledger) and toolbox setup (init, which authors a repo's
+// .coop/tools.Dockerfile).
 //
 // The shape deliberately mirrors hub's hook settings one hop over:
 // WritePlugin materializes a tree coop owns under its state directory

@@ -1,0 +1,263 @@
+# The work store — setup and use
+
+The work store is a per-repo list of units of work — **cards** — kept in
+`.coop/work/` beside the code. It exists because the brainstorm → spec → plan
+→ implement → commit flow works inside one session and loses things between
+sessions: "pick this up after X lands", a review finding nobody fixed, scope
+agreed as "later". Those used to end up in a `review.md`, a memory note, or
+nowhere. Now they are a card, and one command shows them all.
+
+Five skills in the plugin coop already injects — `/coop:brainstorm`,
+`/coop:plan`, `/coop:tdd`, `/coop:sdd` and `/coop:ledger` — read and write the
+store, and one small CLI, `coop work`, is the only thing that knows its
+layout.
+
+## The store
+
+```
+.coop/
+  .dockerignore            gains work/ and ledger/ on first use
+  work/<slug>/
+    task.md                what and why; optional from:/after: header lines
+    spec.md                the design (a project has one; a small change doesn't)
+    plan.md                the implementation plan
+    done.md                date, then the commit subject or a dismissal reason
+    run/                   self-ignoring: run.md progress.md base/ review.md
+  ledger/                  self-ignoring: open.md closed.md COMMIT_MSG
+```
+
+A slug is the date plus up to five words of the topic:
+`2026-12-01-footer-goes-stale-old`. A second card with the same topic on the
+same day gets `-2`, a third `-3` — capturing never fails on a collision.
+
+**Committed:** `task.md`, `spec.md`, `plan.md`, `done.md`. **Ignored:** each
+card's `run/` and the whole `ledger/`, by a `.gitignore` containing `*` that
+`coop work` drops into each directory when it creates it (a `.gitignore` you
+have edited is left alone). The split follows what each file means in another
+checkout. "Implementing" and "needs review" describe *this* working tree and
+are false in any other, so they stay here. "Done" has to travel, or a second
+checkout shows finished work as still planned.
+
+`.coop/` is also the toolbox overlay's docker build context, so coop appends
+`work/` and `ledger/` to `.coop/.dockerignore` — line by line, keeping
+whatever you had there — so no card ever reaches an image build.
+
+## Stages
+
+A card's stage is **derived from which files exist**, every time it is read.
+There is no status field to update, and so none that can disagree with the
+files. First match wins:
+
+| Stage | Evidence |
+|---|---|
+| done | `done.md` |
+| implementing | `run/run.md` |
+| review | `run/review.md`, or an open ledger entry tagged with the card's slug (and no `run/run.md`) |
+| planned | `plan.md` |
+| specced | `spec.md` |
+| inbox | `task.md` only |
+
+Moving a card is creating or deleting a file. In particular, **deleting
+`done.md` reopens a card** — there is no verb for that, because there is
+nothing else to undo.
+
+### Waiting
+
+A card created with `--after <slug>` carries `after: <slug>` in its `task.md`,
+and reads as **waiting** for as long as that other card is not done. The
+moment it is, the waiting card is plain inbox again. That is the whole
+resurfacing mechanism: "revisit the gh shim after the toolbox lands" is a card
+that stays out of the way and then comes back by itself.
+
+Only an inbox card is shown as `waiting`. A card you have already taken
+further — specced, planned, a run in progress — keeps its stage in
+`coop work ls` and ends with `[after <slug>]`, so you can still see what it
+was meant to follow. A done card is never waiting.
+
+If the card it waits on is later deleted, it reads as **not** waiting. A
+predecessor that vanished must not hide a card forever.
+
+`--from <slug>` is the other header: where the card came from (a follow-up
+filed during a brainstorm, a review finding left over from a run). It changes
+nothing about the stage; `coop work ls` shows it.
+
+Both must name a card that **exists when you add** — a typo is an error, and
+nothing is written. Task text that itself begins `after:` or `from:` is kept
+as text: `coop work add` writes it below an empty header, so it is the
+card's title rather than a header.
+
+## `coop work`
+
+Run from anywhere in the repo: the repo is the nearest directory at or above
+the working directory holding a `.git` entry (a file counts, as in a linked
+checkout). Outside any repo it says so and creates nothing.
+
+| Command | What it does |
+|---|---|
+| `coop work add "<text>" [--after S] [--from S] [--slug T]` | Create a card with `text` as its `task.md`; prints the slug. `--slug` is a topic to build the slug from (`gh shim` → `<today>-gh-shim`), for when the text is too long to make a good one; one already dated (`2026-11-28-gh-shim`) is used as given, with the usual `-2` suffix on a collision. A `--slug` that is empty, contains `/`, `\` or `..`, or starts with `.` is an error and nothing is written. |
+| `coop work ls [--json] [--all]` | The board: review, implementing, planned, specced, inbox (waiting cards last), each sorted by slug. Done cards only with `--all`. |
+| `coop work path <slug>` | Print the card's directory, nothing else. |
+| `coop work done <slug>... [--reason R]` | Write `done.md` for every slug. All are checked first, so one typo leaves none closed; an already-done card is left as it is. |
+| `coop work run <slug>` | Create the card's self-ignoring `run/` if needed; print it. |
+| `coop work claims` | Every card whose `run/run.md` exists with a `## Manifest` section, whatever its stage: its slug, the date (the file's modification time), and the paths listed under that heading. |
+| `coop work ledger` | Create the self-ignoring `.coop/ledger/` if needed; print it. |
+
+Flags go before or after the text, either way round. Errors are one line on
+stderr and exit 1; usage mistakes exit 2.
+
+`ls` output looks like this:
+
+```
+review        2026-11-28-gh-shim  shim gh with the host's auth
+inbox         2026-12-01-footer-stale  Footer goes stale after resize
+inbox         2026-12-01-third  third  [from 2026-12-01-footer-stale]
+waiting       2026-12-01-revisit-gh-shim  revisit gh shim  [after 2026-12-01-footer-stale]
+```
+
+The title is the first line of the task text. `--json` prints the same cards,
+in the same order, with their stage, directory and headers.
+
+The skills never build a card path themselves — they ask `coop work path`,
+`run` or `ledger` and use what comes back. That is what makes the CLI the
+single owner of the layout: if it ever moves, the skills don't change.
+
+## The skills
+
+| Skill | Reads | Writes | Hands off to |
+|---|---|---|---|
+| `/coop:brainstorm [slug]` | the request, the repo | a card (`coop work add`), `spec.md` for a project | `/coop:plan` or, after a yes, `/coop:tdd` |
+| `/coop:plan <slug>` | `spec.md` | `plan.md` | `/coop:sdd` |
+| `/coop:sdd <slug>` | `plan.md` | the code; `run/`; a ledger entry; follow-up cards | you, for review |
+| `/coop:tdd [slug]` | the request | the code; a ledger entry | you |
+| `/coop:ledger [write \| close]` | `ledger/open.md` | `COMMIT_MSG`; `done.md` for finished cards | you, for the commit |
+
+None of them runs a git write command, creates a worktree or a branch. You do
+all git.
+
+### A small change
+
+1. `/coop:brainstorm` finds out what you want, lays out the approaches, and
+   files a card (inbox) once the topic is clear — or adopts the card you
+   started it from.
+2. The short design stays in the conversation: no `spec.md`, no plan. It
+   **asks before implementing**, and only on a yes hands to `/coop:tdd`.
+3. `/coop:tdd` does the work in that session, test first, and appends a
+   ledger entry tagged with the card's slug.
+4. `/coop:ledger close` drafts the commit message and marks the card done.
+
+Nothing on this path writes a spec, a plan or a `run/`, so the card sits in
+inbox until `/coop:tdd`'s ledger entry lands; from then it reads as review —
+an entry in `.coop/ledger/open.md` whose fourth field is the card's slug is
+the evidence — until the close marks it done. `/coop:tdd` also works by
+name for a fix that never went through a brainstorm; its ledger entry then
+carries no slug.
+
+### A project
+
+1. `/coop:brainstorm` → the card plus a `spec.md` (**specced**), after a
+   builder check: a fresh subagent reads the spec as the person who has to
+   build from it, and you answer only what it could not settle.
+2. `/coop:plan <slug>` → `plan.md` (**planned**). Every task declares
+   `Files:` (exact paths) and `Covering tests:` (one command) — the contract
+   `/coop:sdd` runs on.
+3. `/coop:sdd <slug>` → writes `run/run.md` with the run's manifest
+   (**implementing**), snapshots the before-state into `run/base/`, runs a
+   fresh subagent per task gated on its covering tests, and one review over
+   the whole run at the end. Finishing deletes `run.md` (**review**), appends
+   one ledger entry, and files every review finding it chose not to fix as
+   `coop work add --from <slug>`.
+4. You review — `run/review.md` and `run/base/` are left on disk for exactly
+   that — and `/coop:ledger close` marks the card done.
+
+Anything agreed as "later" during a brainstorm is filed the same way, with
+`--from`, before the skill ends.
+
+### Claims
+
+Before it starts, `/coop:sdd` runs `coop work claims` and stops if another
+card's run has declared any of the same files. A finished run deletes its
+`run.md`, so a claim that is still there is either live or abandoned, and
+only you can say which — the skill asks rather than clearing it.
+
+### The ledger and `done`
+
+`/coop:ledger close` marks a card done only when **no entry still open in the
+ledger carries its slug**: a run's entry closing while a later review-fix entry
+for the same card stays open leaves the card in review. A card `coop work ls`
+still shows as **implementing** is never marked done — the skill names it to
+you instead. For the cards that are finished it runs one `coop work done` with
+all of them, the commit subject as the reason, then prints what to run — one
+`git add` per finished card's directory (as `coop work path` prints it; `run/`
+ignores itself, so this stages `task.md`, `spec.md`, `plan.md` and `done.md`
+together), then the commit, reading `COMMIT_MSG` from the ledger directory:
+
+```
+git add <card directory>
+git commit -F <ledger directory>/COMMIT_MSG
+```
+
+so the done marker goes into the same commit as the work. It runs neither.
+If `coop work done` names an unknown slug it writes nothing at all; the skill
+reports that slug, re-runs for the rest and carries on.
+
+**If you abandon that commit, the cards are left falsely done** — just as the
+ledger's entries are left in `closed.md`. Delete the card's `done.md` to
+reopen it. That is accepted rather than guarded against: the alternative is a
+skill that waits on git, and git is yours.
+
+## Permissions
+
+Every `coop work` verb **except `done`** is pre-granted — one
+`Bash(coop work <verb> *)` rule each — in the settings file coop injects into
+the sessions it launches, so capturing a card never stops a session to ask.
+The verbs that are run with no arguments at all — `ls`, `claims` and
+`ledger` — also get the exact rule (`Bash(coop work ls)`), so a bare call is
+covered whether or not Claude Code's matcher lets the wildcard form match zero
+arguments. Neither form has yet been exercised against a live `claude`.
+That is both the per-repo file a toolbox session gets and the
+`hooks-settings.json` every other session gets: the grants need no shim behind
+them, so every session coop launches has them. As with the toolbox grants,
+nothing is written into your repo.
+
+**`done` prompts, on purpose.** It hides a card and unblocks whatever waits on
+it, and it is called at a ledger close, where you are present anyway.
+
+The skills run each `coop work` call as its own plain command — never inside
+`$(…)` and never chained with `&&` — because a rule names a command as
+written, and a call buried in a larger one is not guaranteed to match it.
+
+Sessions you start outside coop get none of these grants (and none of the
+skills, below); `coop work` still works there, it just asks. So does a session
+launched with `-hooks=false`, which gets no settings file at all.
+
+## What to do by hand
+
+coop does not touch `~/.claude`. If you used superpowers or personal `sdd` /
+`ledger` skills before this, these are yours to do:
+
+- **Remove the personal skills** `~/.claude/skills/sdd` and
+  `~/.claude/skills/ledger`. `/coop:sdd` and `/coop:ledger` replace them, and
+  two skills answering "execute this plan" — one writing `.sdd/`, one writing
+  `.coop/work/` — will split your runs between them.
+- **Disable superpowers** for the sessions coop launches. Its brainstorming
+  and planning skills write `docs/superpowers/`, commit, and trigger on the
+  same requests the `/coop:*` ones do. coop does not switch it off for you;
+  disabling it with `/plugin` applies to every session, not only coop's.
+- **Update any global instruction that names `.sdd/`** (or `.ledger/`, or a
+  personal skill by name), for example in `~/.claude/CLAUDE.md`, to point at
+  `/coop:sdd`, `/coop:ledger` and `.coop/work/` instead.
+
+Existing `docs/superpowers/`, `.sdd/` and `.ledger/` directories are left as
+they are. Nothing migrates them; they are history.
+
+**Sessions started outside coop get no `/coop:*` skills.** The plugin is
+handed to each session with `--plugin-dir` when coop launches it, exactly like
+`/coop:init`, so a `claude` you start yourself does not see it. `-plugin=false`
+(`COOP_PLUGIN=0`) turns all six off for coop's sessions too.
+
+## Credits
+
+`/coop:brainstorm`, `/coop:plan` and `/coop:tdd` are derived from
+[superpowers](https://github.com/obra/superpowers) 7.0.2, © 2025 Jesse
+Vincent, under the MIT License. The notice ships in the plugin tree
+(`internal/skills/plugin/NOTICE`).

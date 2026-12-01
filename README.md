@@ -31,7 +31,10 @@ a session's dialog and leaves you a one-line "here's what this is
 asking, and here's the answer I'd give", and the
 **[toolbox](#toolbox)**, which gives each repo its command-line tooling
 out of a container so sessions stop reaching for — and installing
-things on — your host.
+things on — your host. And the **[work store](#work-store)** keeps the
+units of work themselves — ideas, specs, plans, follow-ups — in the
+repo, with the skills that move them along shipped in every session coop
+launches.
 
 ## Quick start
 
@@ -334,7 +337,8 @@ behind them. A grant can't arrive before the tool it grants.
 
 Both shims and grants are resolved when a session is created, so
 **edits apply to your next session**, not the one you're in.
-`coop tools grants` prints what a new session would get, and says why
+`coop tools grants` prints what a new session would get — the toolbox
+rules, then the `coop work` ones every session gets — and says why
 anything you marked `allow` is missing.
 
 ### Things that will surprise you once
@@ -395,6 +399,41 @@ toolchain and a clean host**, not isolation.
 The full guide, including networks, extra mounts, going all-in and the
 failure modes, is [docs/toolbox.md](docs/toolbox.md).
 
+## Work store
+
+Follow-ups get lost between sessions: "do this after that lands", the
+review finding nobody fixed, the scope everyone agreed was for later.
+coop keeps them as **cards** in `.coop/work/<slug>/`, one directory per
+unit of work, and a card's stage is simply which files it has —
+`task.md` (inbox), `spec.md`, `plan.md`, a run in progress, `done.md`.
+There is no status field to fall out of date.
+
+```bash
+coop work add "footer goes stale on resize"
+coop work add "revisit the gh shim" --after 2026-12-01-footer-goes-stale-on-resize
+coop work ls
+```
+
+A card added `--after` another stays out of the way as *waiting* until
+that one is done, then comes back by itself.
+
+Every session coop launches gets five skills that run the flow over the
+store: `/coop:brainstorm` (what you actually want, and a card for it),
+`/coop:plan` (a plan for a project), `/coop:sdd` (run the plan with a
+subagent per task and one review at the end), `/coop:tdd` (a small
+change, directly, test first) and `/coop:ledger` (draft the commit
+message and mark finished cards done). None of them ever runs a git
+write command — you commit. Those sessions get a permission grant for
+every `coop work` verb except `done`, which is there so capture runs
+without a prompt; `done` asks. The verbs run with no arguments
+(`coop work ls`, `claims`, `ledger`) get an exact-match rule beside the
+wildcard one, so whether the wildcard covers a bare call never comes up —
+though neither form has yet been exercised against a live `claude`.
+
+The full guide — layout, stages, every verb, how a card moves through
+the skills, and what to clean out of `~/.claude` if you used superpowers
+or personal `sdd`/`ledger` skills before — is [docs/work.md](docs/work.md).
+
 ## Config
 
 | Flag | Env | Default | Meaning |
@@ -403,7 +442,7 @@ failure modes, is [docs/toolbox.md](docs/toolbox.md).
 | `-config` | `COOP_CONFIG` | `~/.config/coop/config.json` | the file below: repo list, tmux overrides, `arbiter.model` |
 | `-claude-cmd` | `COOP_CLAUDE_CMD` | `claude` | the command a new session runs |
 | `-hooks` | `COOP_HOOKS` | on | publish status through `coop hook` (see [How it works](#how-it-works)). `0` or `false` opts out, which drops those sessions to title-only status |
-| `-plugin` | `COOP_PLUGIN` | on | inject the `/coop:init` skill into new sessions. `0` or `false` opts out |
+| `-plugin` | `COOP_PLUGIN` | on | inject coop's skills (`/coop:init` and the [work store](#work-store) skills) into new sessions. `0` or `false` opts out |
 | `-allowed-cmds` | `COOP_ALLOWED_CMDS` | `claude,node` | commands quick-send may target (`""` = never send) |
 | `-done-ttl` | `COOP_DONE_TTL` | `5m` | how long a finished session shows `done` before decaying to idle (`0` disables) |
 | `arbiter.model` (config.json) | — | `sonnet` | model each triage episode runs (`claude -p --model <model>`) |
@@ -477,3 +516,8 @@ scripts/e2e-smoke.sh     # end-to-end on a throwaway tmux socket
 ## License
 
 MIT — see [LICENSE](LICENSE).
+
+`/coop:brainstorm`, `/coop:plan` and `/coop:tdd` are derived from
+[superpowers](https://github.com/obra/superpowers) by Jesse Vincent, used
+under the MIT License; the notice ships with the plugin
+(`internal/skills/plugin/NOTICE`).

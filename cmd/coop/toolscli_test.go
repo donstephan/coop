@@ -7,7 +7,9 @@ import (
 	"strings"
 	"testing"
 
+	"coop/internal/hub"
 	"coop/internal/toolbox"
+	"coop/internal/work"
 )
 
 func writeConfig(t *testing.T, raw string) string {
@@ -156,6 +158,12 @@ func grantsFixture(t *testing.T, cfg string, shims ...string) string {
 	return repo
 }
 
+// workRules is what every coop-launched session gets whatever its repo
+// declares, so every grants listing ends with it.
+func workRules() string {
+	return strings.Join(hub.SessionRules(work.Grants(), work.BareGrants()), "\n")
+}
+
 // stdout is the rules alone so the command composes; everything that
 // explains the list goes to stderr.
 func TestToolsGrantsPrintsRulesAlone(t *testing.T) {
@@ -167,7 +175,7 @@ func TestToolsGrantsPrintsRulesAlone(t *testing.T) {
 	if code := runToolsCLI([]string{"tools", "grants", repo}, &stdout, &stderr); code != 0 {
 		t.Fatalf("exit %d: %s", code, stderr.String())
 	}
-	want := "Bash(go build *)\nBash(go test *)\nBash(gofmt *)"
+	want := "Bash(go build *)\nBash(go test *)\nBash(gofmt *)\n" + workRules()
 	if got := strings.TrimSpace(stdout.String()); got != want {
 		t.Errorf("stdout = %q, want %q", got, want)
 	}
@@ -191,8 +199,8 @@ func TestToolsGrantsExplainsWithheldRules(t *testing.T) {
 	if code := runToolsCLI([]string{"tools", "grants", repo}, &stdout, &stderr); code != 0 {
 		t.Fatalf("exit %d: %s", code, stderr.String())
 	}
-	if strings.TrimSpace(stdout.String()) != "" {
-		t.Errorf("stdout = %q, want no rules", stdout.String())
+	if got := strings.TrimSpace(stdout.String()); got != workRules() {
+		t.Errorf("stdout = %q, want only the coop work rules", got)
 	}
 	for _, want := range []string{"not yet shimmed", "go build", "coop tools rebuild"} {
 		if !strings.Contains(stderr.String(), want) {
@@ -210,11 +218,36 @@ func TestToolsGrantsWhenNothingIsAllowed(t *testing.T) {
 	if code := runToolsCLI([]string{"tools", "grants", repo}, &stdout, &stderr); code != 0 {
 		t.Fatalf("exit %d: %s", code, stderr.String())
 	}
-	if strings.TrimSpace(stdout.String()) != "" {
-		t.Errorf("stdout = %q, want no rules", stdout.String())
+	if got := strings.TrimSpace(stdout.String()); got != workRules() {
+		t.Errorf("stdout = %q, want only the coop work rules", got)
 	}
 	if !strings.Contains(stderr.String(), `no command in .coop/toolbox.json carries "allow"`) {
 		t.Errorf("stderr = %q, want the nothing-declared note", stderr.String())
+	}
+}
+
+// The coop work rules ride in every session's settings, toolbox or not, so
+// a repo with no .coop/ at all still lists them — both forms, done in
+// neither.
+func TestToolsGrantsListsWorkRules(t *testing.T) {
+	repo := t.TempDir()
+
+	var stdout, stderr bytes.Buffer
+	if code := runToolsCLI([]string{"tools", "grants", repo}, &stdout, &stderr); code != 0 {
+		t.Fatalf("exit %d: %s", code, stderr.String())
+	}
+	lines := strings.Split(strings.TrimSpace(stdout.String()), "\n")
+	have := map[string]bool{}
+	for _, l := range lines {
+		have[l] = true
+		if strings.Contains(l, "coop work done") {
+			t.Errorf("listed %q: closing a card must prompt", l)
+		}
+	}
+	for _, want := range []string{"Bash(coop work add *)", "Bash(coop work ls *)", "Bash(coop work ls)"} {
+		if !have[want] {
+			t.Errorf("stdout = %q, missing %q", stdout.String(), want)
+		}
 	}
 }
 
