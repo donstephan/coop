@@ -1,6 +1,6 @@
 ---
 name: tdd
-description: Coop's direct-implementation path for a small change or fix with no plan - one session, test first, no subagents. Use when invoked by name (/coop:tdd) or handed off from /coop:brainstorm after your partner's yes. Not for tasks inside a /coop:sdd run - those implementers follow their dispatch and write no ledger entry. Takes an optional card slug.
+description: Coop's direct-implementation path for a small change or fix with no plan - one session, test first, no subagents. Use when invoked by name (/coop:tdd) or handed off from /coop:brainstorm or /coop:debug after your partner's yes. Not for tasks inside a /coop:sdd run - those implementers follow their dispatch and write no ledger entry. Takes an optional card slug.
 ---
 
 # Test-Driven Development (TDD)

@@ -417,11 +417,12 @@ coop work ls
 A card added `--after` another stays out of the way as *waiting* until
 that one is done, then comes back by itself.
 
-Every session coop launches gets five skills that run the flow over the
+Every session coop launches gets six skills that run the flow over the
 store: `/coop:brainstorm` (what you actually want, and a card for it),
 `/coop:plan` (a plan for a project), `/coop:sdd` (run the plan with a
 subagent per task and one review at the end), `/coop:tdd` (a small
-change, directly, test first) and `/coop:ledger` (draft the commit
+change, directly, test first), `/coop:debug` (root cause before any
+fix, then the fix through `/coop:tdd`) and `/coop:ledger` (draft the commit
 message and mark finished cards done). None of them ever runs a git
 write command — you commit. Those sessions get a permission grant for
 every `coop work` verb except `done`, which is there so capture runs
@@ -517,7 +518,7 @@ scripts/e2e-smoke.sh     # end-to-end on a throwaway tmux socket
 
 MIT — see [LICENSE](LICENSE).
 
-`/coop:brainstorm`, `/coop:plan` and `/coop:tdd` are derived from
-[superpowers](https://github.com/obra/superpowers) by Jesse Vincent, used
+`/coop:brainstorm`, `/coop:plan`, `/coop:tdd` and `/coop:debug` are derived
+from [superpowers](https://github.com/obra/superpowers) by Jesse Vincent, used
 under the MIT License; the notice ships with the plugin
 (`internal/skills/plugin/NOTICE`).

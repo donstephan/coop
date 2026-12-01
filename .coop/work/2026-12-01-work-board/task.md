@@ -1,0 +1,1 @@
+Work board in the hub: a two-column planner view (repos with stage counts, then one repo's cards grouped by stage), open work surfaced in every session's start note, and enter on a card launching a session on its next step. Capture exists since the work store landed; this is the resurfacing and dispatch half.

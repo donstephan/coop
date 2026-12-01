@@ -7,9 +7,9 @@ sessions: "pick this up after X lands", a review finding nobody fixed, scope
 agreed as "later". Those used to end up in a `review.md`, a memory note, or
 nowhere. Now they are a card, and one command shows them all.
 
-Five skills in the plugin coop already injects — `/coop:brainstorm`,
-`/coop:plan`, `/coop:tdd`, `/coop:sdd` and `/coop:ledger` — read and write the
-store, and one small CLI, `coop work`, is the only thing that knows its
+Six skills in the plugin coop already injects — `/coop:brainstorm`,
+`/coop:plan`, `/coop:tdd`, `/coop:sdd`, `/coop:debug` and `/coop:ledger` — run
+the flow over the store, and one small CLI, `coop work`, is the only thing that knows its
 layout.
 
 ## The store
@@ -129,6 +129,7 @@ single owner of the layout: if it ever moves, the skills don't change.
 | `/coop:plan <slug>` | `spec.md` | `plan.md` | `/coop:sdd` |
 | `/coop:sdd <slug>` | `plan.md` | the code; `run/`; a ledger entry; follow-up cards | you, for review |
 | `/coop:tdd [slug]` | the request | the code; a ledger entry | you |
+| `/coop:debug` | the failure, the code | follow-up cards for problems found on the way | `/coop:tdd` for the fix (inside an `sdd` run, the implementer fixes it), or `/coop:brainstorm` when the cause needs a design change |
 | `/coop:ledger [write \| close]` | `ledger/open.md` | `COMMIT_MSG`; `done.md` for finished cards | you, for the commit |
 
 None of them runs a git write command, creates a worktree or a branch. You do
@@ -151,6 +152,18 @@ an entry in `.coop/ledger/open.md` whose fourth field is the card's slug is
 the evidence — until the close marks it done. `/coop:tdd` also works by
 name for a fix that never went through a brainstorm; its ledger entry then
 carries no slug.
+
+### A bug
+
+`/coop:debug` triggers on its own when a session hits a bug or a failing
+test, and works by name too. It finds the root cause before anything is
+changed — reproduce, compare against working code, one hypothesis at a
+time — and then hands the fix to `/coop:tdd`, whose first failing test is
+the reproduction and whose ledger entry gets the fix into the next commit.
+It asks before editing unless you already asked for the fix. Unrelated
+problems it trips over become cards (`coop work add`) rather than
+drive-by edits. Inside a `/coop:sdd` run the implementer debugs the same
+way but fixes within its own files and leaves the ledger to the run.
 
 ### A project
 
@@ -253,11 +266,11 @@ they are. Nothing migrates them; they are history.
 **Sessions started outside coop get no `/coop:*` skills.** The plugin is
 handed to each session with `--plugin-dir` when coop launches it, exactly like
 `/coop:init`, so a `claude` you start yourself does not see it. `-plugin=false`
-(`COOP_PLUGIN=0`) turns all six off for coop's sessions too.
+(`COOP_PLUGIN=0`) turns all seven off for coop's sessions too.
 
 ## Credits
 
-`/coop:brainstorm`, `/coop:plan` and `/coop:tdd` are derived from
-[superpowers](https://github.com/obra/superpowers) 7.0.2, © 2025 Jesse
+`/coop:brainstorm`, `/coop:plan`, `/coop:tdd` and `/coop:debug` are derived
+from [superpowers](https://github.com/obra/superpowers) 7.0.2, © 2025 Jesse
 Vincent, under the MIT License. The notice ships in the plugin tree
 (`internal/skills/plugin/NOTICE`).

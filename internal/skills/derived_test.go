@@ -30,6 +30,9 @@ func TestDerivedSkills(t *testing.T) {
 			"**Covering tests:**", "/coop:sdd"},
 		"tdd": {"name: tdd", "writing-good-tests.md", "coop work ledger",
 			"open.md"},
+		"debug": {"name: debug", "root-cause-tracing.md",
+			"defense-in-depth.md", "condition-based-waiting.md", "/coop:tdd",
+			"/coop:brainstorm", "coop work add", "NEEDS_CONTEXT"},
 	}
 	for name, wants := range want {
 		t.Run(name, func(t *testing.T) {
@@ -63,6 +66,10 @@ func TestDerivedReferencesMaterialize(t *testing.T) {
 	for _, ref := range []string{
 		"skills/brainstorm/builder-check-prompt.md",
 		"skills/tdd/writing-good-tests.md",
+		"skills/debug/root-cause-tracing.md",
+		"skills/debug/defense-in-depth.md",
+		"skills/debug/condition-based-waiting.md",
+		"skills/debug/condition-based-waiting-example.ts",
 	} {
 		info, err := os.Stat(filepath.Join(dir, filepath.FromSlash(ref)))
 		if err != nil {
@@ -105,5 +112,32 @@ func TestPluginDescriptionNamesTheWorkflow(t *testing.T) {
 	}
 	if !strings.Contains(m.Description, "workflow") {
 		t.Errorf("description %q does not mention the workflow", m.Description)
+	}
+}
+
+// /coop:debug's references are upstream prose too, and its bisection
+// recipe used to be a script that hard-coded one test runner; nothing in
+// the skill's directory may point back at superpowers or that script.
+func TestDebugReferencesAreClean(t *testing.T) {
+	dir := filepath.Join(t.TempDir(), "plugin")
+	if err := WritePlugin(dir); err != nil {
+		t.Fatal(err)
+	}
+	skill := filepath.Join(dir, "skills", "debug")
+	entries, err := os.ReadDir(skill)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, e := range entries {
+		raw, err := os.ReadFile(filepath.Join(skill, e.Name()))
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, f := range []string{"superpowers", "worktree", "Worktree",
+			"find-polluter", "git commit", "git add"} {
+			if strings.Contains(string(raw), f) {
+				t.Errorf("%s contains forbidden %q", e.Name(), f)
+			}
+		}
 	}
 }
