@@ -1,8 +1,13 @@
 package hub
 
 import (
+	"context"
+	"os"
+	"os/exec"
+	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 )
 
 func TestAttachCmdShape(t *testing.T) {
@@ -73,5 +78,114 @@ func TestParseMarkedPaneEscapedSeparator(t *testing.T) {
 	out := `%1\037` + "\n" + `%5\0371` + "\n" + `%9\037` + "\n"
 	if got := parseMarkedPane(out); got != "%5" {
 		t.Errorf("want %%5, got %q", got)
+	}
+}
+
+func TestViewFileCmdQuotesPath(t *testing.T) {
+	path := "/home/user/it's/plan.md"
+	cmd := ViewFileCmd("", path)
+	if !strings.Contains(cmd, shq(path)) {
+		t.Fatalf("path not in quoted form: %s", cmd)
+	}
+	if strings.Contains(strings.ReplaceAll(cmd, shq(path), ""), "it's") {
+		t.Errorf("path appears unquoted: %s", cmd)
+	}
+}
+
+func TestViewFileCmdLoopSleeps(t *testing.T) {
+	cmd := ViewFileCmd("/home/user/bin/coop", "/home/user/sprocket-v2/plan.md")
+	start := strings.Index(cmd, "while")
+	end := strings.Index(cmd, "done")
+	if start < 0 || end < start {
+		t.Fatalf("no while loop: %s", cmd)
+	}
+	body := cmd[start:end]
+	for _, want := range []string{"sleep 1", "LESSSECURE=1"} {
+		if !strings.Contains(body, want) {
+			t.Errorf("loop body missing %q: %s", want, body)
+		}
+	}
+}
+
+// less repaints by scrolling up from the bottom unless told otherwise, so
+// a file shorter than the pane — most cards — lands at the bottom of a
+// freshly respawned, empty preview. -c paints from the top line down.
+func TestViewFileCmdPaintsFromTop(t *testing.T) {
+	cmd := ViewFileCmd("", "/home/user/sprocket-v2/task.md")
+	if !strings.Contains(cmd, "less -c -- ") {
+		t.Errorf("less must run with -c: %s", cmd)
+	}
+}
+
+// With coop's own path the loop renders through coop view into less -R
+// (colours only); stderr joins the pipe so a render error is read in the
+// pager rather than wiped by it, and a vanished binary drops to plain less.
+func TestViewFileCmdRendersWithCoop(t *testing.T) {
+	coop, path := "/home/user/bin/it's/coop", "/home/user/sprocket-v2/task.md"
+	cmd := ViewFileCmd(coop, path)
+	for _, want := range []string{
+		"[ -x " + shq(coop) + " ]",
+		shq(coop) + " view -- " + shq(path) + " 2>&1 | LESS= LESSSECURE=1 less -R -c",
+		"LESS= LESSSECURE=1 less -c -- " + shq(path),
+	} {
+		if !strings.Contains(cmd, want) {
+			t.Errorf("missing %q in: %s", want, cmd)
+		}
+	}
+}
+
+// No coop path: plain less, as before the renderer existed.
+func TestViewFileCmdWithoutCoopIsPlainLess(t *testing.T) {
+	cmd := ViewFileCmd("", "/home/user/sprocket-v2/task.md")
+	if strings.Contains(cmd, " view ") || strings.Contains(cmd, "-R") {
+		t.Errorf("no renderer expected: %s", cmd)
+	}
+}
+
+// Run for real: a stand-in coop and the host's less. With stdout not a
+// terminal less copies its input through, which is enough to see the
+// renderer's output arrive.
+func TestViewFileCmdRunsRenderer(t *testing.T) {
+	if _, err := exec.LookPath("less"); err != nil {
+		t.Skip("no less on this host")
+	}
+	dir := t.TempDir()
+	coop := filepath.Join(dir, "coop")
+	script := "#!/bin/sh\necho \"rendered $3\"\n"
+	if err := os.WriteFile(coop, []byte(script), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, "/bin/sh", "-c", ViewFileCmd(coop, "/home/user/sprocket-v2/task.md"))
+	cmd.WaitDelay = time.Second
+	out, _ := cmd.Output()
+	if !strings.Contains(string(out), "rendered /home/user/sprocket-v2/task.md") {
+		t.Errorf("renderer output not shown: %q", out)
+	}
+}
+
+func TestViewFileCmdWithoutLess(t *testing.T) {
+	bin := t.TempDir()
+	for _, tool := range []string{"cat", "sleep"} {
+		p, err := exec.LookPath(tool)
+		if err != nil {
+			t.Skipf("no %s on this host", tool)
+		}
+		if err := os.Symlink(p, filepath.Join(bin, tool)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	file := filepath.Join(t.TempDir(), "plan.md")
+	if err := os.WriteFile(file, []byte("hello from the card\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, "/bin/sh", "-c", ViewFileCmd("/home/user/bin/coop", file))
+	cmd.Env = []string{"PATH=" + bin}
+	out, _ := cmd.Output()
+	if !strings.Contains(string(out), "hello from the card") {
+		t.Errorf("file text not shown: %q", out)
 	}
 }

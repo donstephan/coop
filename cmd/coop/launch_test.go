@@ -117,3 +117,20 @@ func TestLauncherKeepsAddDirLastForFork(t *testing.T) {
 		t.Errorf("a flag follows --add-dir: %q", got)
 	}
 }
+
+func TestLauncherKeepsAddDirLastForPrompt(t *testing.T) {
+	l := launcher{
+		hooks:          true,
+		exe:            "/home/user/bin/coop",
+		globalSettings: "/state/coop/hooks-settings.json",
+		pluginDir:      "/state/coop/plugin",
+	}
+	got := l.command("/home/user/sprocket-v2", hub.PromptCommand("claude", "/coop:sdd 2026-12-01-x"))
+	addDir := strings.Index(got, "--add-dir")
+	if addDir < 0 || strings.Index(got, "'/coop:sdd 2026-12-01-x'") < 0 || strings.Index(got, "'/coop:sdd 2026-12-01-x'") > addDir {
+		t.Fatalf("quoted prompt must precede --add-dir: %q", got)
+	}
+	if rest := got[addDir+len("--add-dir"):]; strings.Contains(rest, " --") {
+		t.Errorf("a flag follows --add-dir: %q", got)
+	}
+}

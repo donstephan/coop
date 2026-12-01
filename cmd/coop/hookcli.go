@@ -12,6 +12,7 @@ import (
 
 	"coop/internal/hub"
 	"coop/internal/toolbox"
+	"coop/internal/work"
 )
 
 // isHookCmd reports whether argv selects the hook subcommand — the
@@ -76,6 +77,20 @@ var sessionNote = func(getenv func(string) string) string {
 	return toolbox.SessionNote(toolbox.ShimDirOn(getenv("PATH")))
 }
 
+// workNote resolves what this session should be told about the work open
+// in its repo. A var for the reason sessionNote is. Empty when the payload
+// has no cwd or the cwd is in no repo.
+var workNote = func(cwd string) string {
+	if cwd == "" {
+		return ""
+	}
+	root, err := work.RepoRoot(cwd)
+	if err != nil {
+		return ""
+	}
+	return work.SessionNote(root)
+}
+
 // hookOutput is Claude Code's SessionStart hook response: the string in
 // additionalContext is appended to the session's context.
 type hookOutput struct {
@@ -86,7 +101,7 @@ type hookOutput struct {
 }
 
 // emitSessionNote is the one thing coop hook prints, and the exception to
-// the silence the rest of this file keeps. It tells a session that its
+// the silence the rest of this file keeps (up to two paragraphs: see below). It tells a session that its
 // commands are containerized — which nothing else does, because a shim is
 // deliberately invisible: claude types "go build" and the permission
 // layer sees exactly that. Transparency is right for the common path and
@@ -109,6 +124,9 @@ type hookOutput struct {
 // toolchain is containerized 200k tokens in, so coming back after each
 // compaction is the mechanism rather than a bonus.
 //
+// Stdout carries up to two paragraphs here — the toolbox note, then the
+// work note — joined by a blank line, and nothing when both are empty.
+//
 // Silent on every failure path, like everything else here: a session
 // missing this note behaves exactly as every session did before it
 // existed.
@@ -116,10 +134,17 @@ func emitSessionNote(w io.Writer, p hub.HookPayload, getenv func(string) string)
 	if w == nil || p.Event != "SessionStart" {
 		return
 	}
-	note := sessionNote(getenv)
-	if note == "" {
+	var parts []string
+	if n := sessionNote(getenv); n != "" {
+		parts = append(parts, n)
+	}
+	if n := workNote(p.CWD); n != "" {
+		parts = append(parts, n)
+	}
+	if len(parts) == 0 {
 		return
 	}
+	note := strings.Join(parts, "\n\n")
 	var out hookOutput
 	out.HookSpecificOutput.HookEventName = p.Event
 	out.HookSpecificOutput.AdditionalContext = note

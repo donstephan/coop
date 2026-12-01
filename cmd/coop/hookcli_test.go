@@ -3,8 +3,14 @@ package main
 import (
 	"bytes"
 	"encoding/json"
+	"os"
+	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
+	"time"
+
+	"coop/internal/work"
 )
 
 // Outside a tmux pane (or with garbage stdin) the hook is a silent
@@ -31,6 +37,14 @@ func TestRunHookCLINoOps(t *testing.T) {
 		{"session start, no toolbox", `{"hook_event_name":"SessionStart"}`,
 			map[string]string{"PATH": "/usr/bin:/bin"}},
 	}
+	// A cwd in no repo: the real workNote must say nothing.
+	cases = append(cases, struct {
+		name  string
+		stdin string
+		vars  map[string]string
+	}{"session start, cwd in no repo",
+		`{"hook_event_name":"SessionStart","cwd":` + strconv.Quote(t.TempDir()) + `}`,
+		map[string]string{"PATH": "/usr/bin:/bin"}})
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			// A nil map still answers every lookup with "", same as a
@@ -90,5 +104,59 @@ func TestRunHookCLIEmitsSessionNote(t *testing.T) {
 func TestIsHookCmd(t *testing.T) {
 	if !isHookCmd([]string{"hook"}) || isHookCmd([]string{"peek"}) || isHookCmd(nil) {
 		t.Error("isHookCmd misdetects")
+	}
+}
+
+func TestRunHookCLIComposesNotes(t *testing.T) {
+	oldS, oldW := sessionNote, workNote
+	t.Cleanup(func() { sessionNote, workNote = oldS, oldW })
+	var gotCWD string
+	cases := []struct{ tb, wk, want string }{
+		{"T", "W", "T\n\nW"},
+		{"T", "", "T"},
+		{"", "W", "W"},
+		{"", "", ""},
+	}
+	for _, tc := range cases {
+		sessionNote = func(func(string) string) string { return tc.tb }
+		workNote = func(cwd string) string { gotCWD = cwd; return tc.wk }
+		var out bytes.Buffer
+		in := `{"hook_event_name":"SessionStart","cwd":"/home/user/sprocket-v2"}`
+		runHookCLI(strings.NewReader(in), &out, func(string) string { return "" })
+		if gotCWD != "/home/user/sprocket-v2" {
+			t.Errorf("workNote cwd = %q", gotCWD)
+		}
+		if tc.want == "" {
+			if out.Len() != 0 {
+				t.Errorf("(%q,%q) printed %q, want empty", tc.tb, tc.wk, out.String())
+			}
+			continue
+		}
+		var got hookOutput
+		if err := json.Unmarshal(out.Bytes(), &got); err != nil {
+			t.Fatalf("(%q,%q): %v (%q)", tc.tb, tc.wk, err, out.String())
+		}
+		if got.HookSpecificOutput.AdditionalContext != tc.want {
+			t.Errorf("(%q,%q): additionalContext = %q, want %q",
+				tc.tb, tc.wk, got.HookSpecificOutput.AdditionalContext, tc.want)
+		}
+	}
+}
+
+func TestWorkNoteFromPayloadCWD(t *testing.T) {
+	repo := t.TempDir()
+	if err := os.Mkdir(filepath.Join(repo, ".git"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	card, err := work.Add(repo, "fix the sprocket", work.AddOptions{}, time.Now())
+	if err != nil {
+		t.Fatal(err)
+	}
+	sub := filepath.Join(repo, "pkg", "deep")
+	if err := os.MkdirAll(sub, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if got := workNote(sub); !strings.Contains(got, card.Slug) {
+		t.Errorf("workNote(%q) = %q, want it to contain %q", sub, got, card.Slug)
 	}
 }

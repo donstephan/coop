@@ -81,6 +81,7 @@ starts. You can also fill the list in by hand:
 | `/` | start a slash command in the selected session (types `/` there, then focuses the live view) |
 | `n` | create a new session (repo picker; its last row adds a repo to the config) |
 | `d` | duplicate the selected session: a new session resuming its conversation as a fork (`claude --resume <id> --fork-session`), so the two continue independently. Needs the hook-published session id. |
+| `w` | work board: every repo's open cards; `enter` on one starts a session on its next step (see [docs/work.md](docs/work.md)) |
 | `a` | toggle the arbiter (off ↔ recommend) |
 | `s` | cycle the right-hand stat column: off → context → model |
 | `pgup`/`pgdn` | scroll the footer message box when a message overflows it |
@@ -416,6 +417,10 @@ coop work ls
 
 A card added `--after` another stays out of the way as *waiting* until
 that one is done, then comes back by itself.
+
+Cards resurface two ways: every session coop launches is told, at start and
+after each compaction, how to capture a follow-up and what is open in its
+repo, and `w` in the hub shows every repo's board.
 
 Every session coop launches gets six skills that run the flow over the
 store: `/coop:brainstorm` (what you actually want, and a card for it),

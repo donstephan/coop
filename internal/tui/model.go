@@ -20,6 +20,7 @@ import (
 	"github.com/muesli/reflow/wrap"
 
 	"coop/internal/hub"
+	"coop/internal/work"
 )
 
 type tickMsg time.Time
@@ -30,6 +31,8 @@ type pollMsg struct {
 	liveGone    bool
 	title       string // live pane title set during the poll; "" if none
 	arbiterMode string // socket-global arbiter mode read this poll
+	boards      []work.RepoBoard
+	scanned     bool // the work store was scanned this poll; boards is fresh
 	err         error
 }
 
@@ -47,6 +50,7 @@ type livePaneMsg struct {
 
 type retargetMsg struct {
 	target string
+	cmd    string // what the live pane now runs
 	title  string // title set on the live pane; "" if the set failed
 	err    error
 }
@@ -83,7 +87,8 @@ type Model struct {
 	msgScroll int    // message box scroll offset, in wrapped lines
 
 	livePane   string // live preview pane id; "" until adopted/created
-	liveTarget string // session the live pane is attached to
+	liveTarget string // session the live pane is attached to; "" for a file or the placeholder
+	liveCmd    string // what the live pane runs — retarget's identity
 	liveTitle  string // last title set on the live pane's border bar
 	ensuring   bool   // an ensureLivePane command is in flight
 	selfPane   string // the TUI's own pane ($TMUX_PANE); "" disables nav pinning
@@ -91,6 +96,15 @@ type Model struct {
 	confirmKill    string // session armed for killing; "" = disarmed
 	confirmQuit    bool   // q pressed once; y confirms quit
 	confirmKillAll int    // working-session count at arm time; 0 = disarmed
+
+	workAdding      bool   // work mode: the add-card prompt is up
+	workText        string // text typed into that prompt
+	workAddRepo     string // the repo that prompt adds to, fixed when it opens
+	confirmDone     string // card slug armed for dismissal; "" = disarmed
+	confirmDoneRepo string // the repo that card lives in
+
+	confirmLaunch     string // waiting card slug armed for launch; "" = disarmed
+	confirmLaunchRepo string // the repo that card lives in
 
 	focused  bool // nav pane holds terminal focus; drives the frame colour
 	showHelp bool // ? pressed; footer shows the full key list
@@ -118,6 +132,33 @@ type Model struct {
 	// arbiterMode: the socket-global arbiter mode, refreshed from every
 	// poll; hub.ArbiterModeOff until the first one lands.
 	arbiterMode string
+
+	// work is the injected work store; nil disables work mode. boards is
+	// the last scan's result, refreshed every scanEvery ticks or sooner
+	// when scanDue is set.
+	work    *WorkStore
+	boards  []work.RepoBoard
+	ticks   int
+	scanDue bool
+
+	// Work mode: the board replaces the session list. workNarrow means
+	// the window was too narrow for the wide nav when it opened, so one
+	// column shows at a time at navWidth. workRepo and workCard name the
+	// selection by repo path and slug rather than index, so a rescan that
+	// reorders or drops either falls back instead of pointing elsewhere.
+	workMode   bool
+	workNarrow bool
+	workFocus  workFocus
+	workRepo   string
+	workCard   string
+	// repin makes the next pollMsg re-pin the nav before retargeting —
+	// set when work mode changes while another command owns the message.
+	repin bool
+	// launchRepo and launchSlug name the card a launch is starting a
+	// session on, launchTick the tick it launched; cleared when that
+	// session appears or its creation fails.
+	launchRepo, launchSlug string
+	launchTick             int
 
 	width, height int
 }
@@ -164,6 +205,18 @@ func (m Model) poll() tea.Cmd {
 		transcripts = nil // nobody is looking; don't touch the filesystem
 	}
 	selected, lastTitle := m.selectedID, m.liveTitle
+	// In work mode the preview follows the card, not the session list:
+	// retitle only a card's attached session, never a file view.
+	workMode, cardPane := m.workMode, ""
+	if workMode {
+		cardPane = m.liveView().paneID
+	}
+	scan := m.work != nil && m.work.Boards != nil && (m.scanDue || m.ticks%scanEvery == 0)
+	loadRepos := m.loadRepos
+	var boardsOf func([]string) []work.RepoBoard
+	if scan {
+		boardsOf = m.work.Boards
+	}
 	return func() tea.Msg {
 		all, err := tm.ListSessions()
 		if err != nil {
@@ -197,14 +250,31 @@ func (m Model) poll() tea.Cmd {
 		hub.SortPanes(panes)
 		liveGone := live != "" && !paneExists(all, live)
 		title := ""
-		if live != "" && !liveGone {
-			if want := liveTitleFor(panes, pickPane(panes, selected)); want != lastTitle {
+		titled := pickPane(panes, selected)
+		if workMode {
+			titled = cardPane
+		}
+		if live != "" && !liveGone && (!workMode || titled != "") {
+			if want := liveTitleFor(panes, titled); want != lastTitle {
 				if tm.SetPaneTitle(live, want) == nil {
 					title = want
 				}
 			}
 		}
-		return pollMsg{panes: panes, hubs: hubs, liveGone: liveGone, title: title, arbiterMode: mode}
+		var boards []work.RepoBoard
+		if scan {
+			// A config that will not load reads as no configured repos:
+			// the picker is where config errors surface.
+			var config []string
+			if loadRepos != nil {
+				if r, err := loadRepos(); err == nil {
+					config = r
+				}
+			}
+			boards = boardsOf(workRepos(config, panes))
+		}
+		return pollMsg{panes: panes, hubs: hubs, liveGone: liveGone, title: title,
+			arbiterMode: mode, boards: boards, scanned: scan}
 	}
 }
 
@@ -362,32 +432,71 @@ func (m Model) setBorderCmd(checkActive bool) tea.Cmd {
 	}
 }
 
-// retarget respawns the live pane onto the current selection — nil if
-// there is no live pane yet or it already shows the right session. On
-// respawn failure liveTarget stays stale, so the next poll tick retries.
+// liveView is what the live pane should show for the current selection.
+// Its cmd is the pane's identity: two views running the same command are
+// the same view, whether or not either attaches to a session.
+type liveView struct {
+	target string // session the pane attaches to; "" for a file or the placeholder
+	paneID string // that session's pane, for retitling; "" when no session
+	cmd    string // what the live pane runs — retarget's identity
+	title  string
+}
+
+// liveView is the selected session in sessions mode. In work mode it is
+// the selected card: its tagged live session, else a pager on the card's
+// file, else the placeholder.
+func (m Model) liveView() liveView {
+	if !m.workMode {
+		return m.sessionView(m.selectedID)
+	}
+	if c, ok := m.selCard(); ok {
+		b, _ := m.selBoard()
+		if id := cardSession(m.panes, m.boards, b.Repo, c.Slug); id != "" {
+			return m.sessionView(id)
+		}
+		if c.Preview != "" {
+			// The title comes from a task.md anyone can write; flatten it
+			// so no escape sequence reaches the border bar.
+			coop := ""
+			if m.work != nil {
+				coop = m.work.Coop
+			}
+			return liveView{cmd: hub.ViewFileCmd(coop, c.Preview), title: work.OneLine(c.Title, 120)}
+		}
+	}
+	return liveView{cmd: hub.PlaceholderCmd(), title: "no card"}
+}
+
+// sessionView attaches to pane id's session, or shows the placeholder
+// when the pane is gone.
+func (m Model) sessionView(id string) liveView {
+	v := liveView{cmd: hub.PlaceholderCmd(), title: liveTitleFor(m.panes, id)}
+	if i := m.indexOf(id); i >= 0 {
+		v.target, v.paneID = m.panes[i].Session, id
+		v.cmd = hub.AttachCmd(m.socket, v.target)
+	}
+	return v
+}
+
+// retarget respawns the live pane onto liveView — nil if there is no
+// live pane yet or it already runs that command. On respawn failure
+// liveCmd stays stale, so the next poll tick retries.
 //
-// liveTarget lags the actual attach (it only updates once retargetMsg
+// liveCmd lags the actual respawn (it only updates once retargetMsg
 // comes back), so a poll tick racing an in-flight respawn can dispatch a
-// redundant respawn to the same session, and rapid navigation can deliver
+// redundant respawn of the same command, and rapid navigation can deliver
 // retargetMsg out of order. This is known and accepted: RespawnPane is
-// idempotent, and the next poll tick self-heals liveTarget regardless.
+// idempotent, and the next poll tick self-heals liveCmd regardless.
 func (m Model) retarget() tea.Cmd {
 	if m.livePane == "" {
 		return nil
 	}
-	target := ""
-	if i := m.indexOf(m.selectedID); i >= 0 {
-		target = m.panes[i].Session
-	}
-	if target == m.liveTarget {
+	v := m.liveView()
+	if v.cmd == m.liveCmd {
 		return nil
 	}
-	tm, pane, socket := m.tmux, m.livePane, m.socket
-	title := liveTitleFor(m.panes, m.selectedID)
-	cmd := hub.PlaceholderCmd()
-	if target != "" {
-		cmd = hub.AttachCmd(socket, target)
-	}
+	tm, pane := m.tmux, m.livePane
+	target, cmd, title := v.target, v.cmd, v.title
 	return func() tea.Msg {
 		if err := tm.RespawnPane(pane, cmd); err != nil {
 			return retargetMsg{err: err}
@@ -395,7 +504,7 @@ func (m Model) retarget() tea.Cmd {
 		// Retitle in the same command so the bar tracks the respawn
 		// instead of lagging a poll tick behind it. Best-effort: on
 		// failure liveTitle stays stale and the next poll retries.
-		msg := retargetMsg{target: target}
+		msg := retargetMsg{target: target, cmd: cmd}
 		if tm.SetPaneTitle(pane, title) == nil {
 			msg.title = title
 		}
@@ -511,6 +620,7 @@ func (m Model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m, m.resizeLive()
 
 	case tickMsg:
+		m.ticks++
 		return m, tea.Batch(m.poll(), tick())
 
 	case pollMsg:
@@ -525,6 +635,10 @@ func (m Model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			m.liveTitle = msg.title
 		}
 		m.arbiterMode = msg.arbiterMode
+		if msg.scanned {
+			m.boards = msg.boards
+			m.scanDue = false
+		}
 		m.selectedID = pickPane(m.panes, m.selectedID)
 		if m.confirmKill != "" && !m.hasSession(m.confirmKill) {
 			m.confirmKill = "" // armed session died on its own
@@ -534,6 +648,7 @@ func (m Model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 				if p.Session == m.pendingSession {
 					m.selectedID = p.ID
 					m.pendingSession = ""
+					m.launchRepo, m.launchSlug = "", ""
 					// Focus follows once the retarget chain settles —
 					// focusing now would send keys to the old preview.
 					m.focusPending = true
@@ -542,7 +657,7 @@ func (m Model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			}
 		}
 		if msg.liveGone {
-			m.livePane, m.liveTarget = "", ""
+			m.livePane, m.liveTarget, m.liveCmd = "", "", ""
 		}
 		if m.livePane == "" {
 			if m.ensuring {
@@ -551,7 +666,21 @@ func (m Model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			m.ensuring = true
 			return m, m.ensureLivePane()
 		}
+		if m.repin {
+			m.repin = false
+			// resizedMsg chains into the retarget.
+			if cmd := m.resizeSelf(); cmd != nil {
+				return m, cmd
+			}
+		}
 		return m, m.retarget()
+
+	case workOpenMsg:
+		m.workMode = true
+		m.workNarrow = msg.cols < workNavWidth+1+minPreview
+		m.workFocus = focusRepos
+		m.scanDue, m.repin = true, true
+		return m, m.poll()
 
 	case repoAddedMsg:
 		if msg.err != nil {
@@ -564,6 +693,19 @@ func (m Model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.pendingSession = name
 		return m, m.createCmd(name, msg.dir)
 
+	case workChangedMsg:
+		if msg.err != nil {
+			verb := "done: "
+			if msg.adding {
+				verb = "add: "
+			}
+			m.actionErr = verb + msg.err.Error()
+			return m, nil
+		}
+		m.workAdding, m.workText, m.workAddRepo = false, "", ""
+		m.scanDue = true
+		return m, m.poll()
+
 	case livePaneMsg:
 		m.ensuring = false
 		if msg.err != nil {
@@ -575,7 +717,9 @@ func (m Model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		if msg.id == "" {
 			return m, nil
 		}
-		m.livePane, m.liveTarget = msg.id, ""
+		// The split runs the placeholder, so nothing selected needs no
+		// respawn.
+		m.livePane, m.liveTarget, m.liveCmd = msg.id, "", hub.PlaceholderCmd()
 		// Pin the nav now: the split's WindowSizeMsg raced ahead of this
 		// message (livePane was still "" then), so it can't have done it.
 		// resizedMsg chains into the retarget.
@@ -589,7 +733,7 @@ func (m Model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			m.errMsg = "live pane: " + msg.err.Error()
 			return m, nil
 		}
-		m.liveTarget = msg.target
+		m.liveTarget, m.liveCmd = msg.target, msg.cmd
 		if msg.title != "" {
 			m.liveTitle = msg.title
 		}
@@ -629,6 +773,7 @@ func (m Model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		if msg.err != nil {
 			m.actionErr = "create: " + msg.err.Error()
 			m.pendingSession = ""
+			m.launchRepo, m.launchSlug = "", ""
 			return m, nil
 		}
 		// Poll now instead of waiting out the tick — the new session
@@ -692,7 +837,16 @@ func (m Model) handleMouse(msg tea.MouseMsg) (tea.Model, tea.Cmd) {
 		m.focused = true
 		borderCmd = m.setBorderCmd(false)
 	}
-	if m.confirmQuit || m.confirmKillAll > 0 || m.confirmKill != "" {
+	if m.confirmQuit || m.confirmKillAll > 0 || m.confirmKill != "" ||
+		m.workAdding || m.confirmDone != "" || m.confirmLaunch != "" {
+		return m, borderCmd
+	}
+	if m.workMode {
+		// Never falls through: a click must not select a session row the
+		// board is drawn over.
+		if next, ok := m.workClick(msg.X, msg.Y); ok {
+			return next, tea.Batch(next.retarget(), borderCmd)
+		}
 		return m, borderCmd
 	}
 	if m.picking {
@@ -828,6 +982,35 @@ func (m Model) handleKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 
 	m.actionErr = ""
 
+	if m.workAdding {
+		return m.handleWorkAddKey(msg)
+	}
+
+	// Armed card dismissal: y marks it done; anything else disarms and is
+	// swallowed.
+	if m.confirmDone != "" {
+		repo, slug := m.confirmDoneRepo, m.confirmDone
+		m.confirmDone, m.confirmDoneRepo = "", ""
+		if msg.String() != "y" {
+			return m, nil
+		}
+		return m, m.workDoneCmd(repo, slug)
+	}
+
+	// Armed launch of a waiting card: y launches it anyway, re-read from
+	// the latest scan; anything else disarms and is swallowed.
+	if m.confirmLaunch != "" {
+		repo, slug := m.confirmLaunchRepo, m.confirmLaunch
+		m.confirmLaunch, m.confirmLaunchRepo = "", ""
+		if msg.String() != "y" {
+			return m, nil
+		}
+		if c, ok := m.findCard(repo, slug); ok {
+			return m.launchCard(c, repo, true)
+		}
+		return m, nil
+	}
+
 	// Armed quit confirm: y quits, k kills every session and quits;
 	// anything else disarms and is swallowed — q is one slip away from
 	// x, so no instant exit. k detours through a second confirm when
@@ -880,6 +1063,12 @@ func (m Model) handleKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 			m.selectedID = m.panes[i].ID
 		}
 		return m, m.killCmd(name)
+	}
+
+	if m.workMode {
+		if next, cmd, ok := m.handleWorkKey(msg); ok {
+			return next, cmd
+		}
 	}
 
 	switch msg.String() {
@@ -947,7 +1136,7 @@ func (m Model) handleKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		name := hub.NextSessionName(m.sessionNames(), p.Path)
 		m.pendingSession = name
 		return m, m.newSessionCmd(name, p.Path,
-			hub.ForkCommand(m.claudeCmd, p.Claude.SessionID))
+			hub.ForkCommand(m.claudeCmd, p.Claude.SessionID), "")
 	case "x":
 		if i := m.indexOf(m.selectedID); i >= 0 {
 			m.confirmKill = m.panes[i].Session
@@ -968,6 +1157,12 @@ func (m Model) handleKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		}
 		m.arbiterMode = next // optimistic; the next poll is authoritative
 		return m, m.arbiterModeCmd(next)
+	case "w":
+		if m.work == nil {
+			m.actionErr = "work board unavailable"
+			return m, nil
+		}
+		return m, m.workOpenCmd()
 	case " ":
 		// Apply the arbiter's suggestion: the same send the digit key
 		// makes, minus reading the number out of the note. This is the
@@ -1110,12 +1305,13 @@ func (m Model) sessionNames() []string {
 // session has no client to size it and would default to 80x24, showing
 // tiny in the preview. Best-effort: 0,0 falls back to tmux's default.
 func (m Model) createCmd(name, dir string) tea.Cmd {
-	return m.newSessionCmd(name, dir, m.claudeCmd)
+	return m.newSessionCmd(name, dir, m.claudeCmd, "")
 }
 
 // newSessionCmd is createCmd with the base claude command supplied, for
-// a duplicate's resume flags.
-func (m Model) newSessionCmd(name, dir, cmd string) tea.Cmd {
+// a duplicate's resume flags or a card's prompt, and the work-store card
+// the session is launched on ("" for none) tagged onto its pane.
+func (m Model) newSessionCmd(name, dir, cmd, card string) tea.Cmd {
 	tm, live := m.tmux, m.livePane
 	wrap := m.toolboxCmd
 	return func() tea.Msg {
@@ -1123,7 +1319,17 @@ func (m Model) newSessionCmd(name, dir, cmd string) tea.Cmd {
 		if live != "" {
 			w, h, _ = tm.PaneSize(live)
 		}
-		return createdMsg{err: tm.NewSession(name, dir, wrap(dir, cmd), w, h)}
+		if err := tm.NewSession(name, dir, wrap(dir, cmd), w, h); err != nil {
+			return createdMsg{err: err}
+		}
+		if card != "" {
+			// Best-effort: a missed tag costs the card its ● and the
+			// jump back to this session, never the session itself.
+			if id, err := tm.ActivePane(name); err == nil && id != "" {
+				_ = tm.SetPaneOption(id, hub.CardMarker, card)
+			}
+		}
+		return createdMsg{}
 	}
 }
 
@@ -1223,8 +1429,11 @@ func (s statColumn) next() statColumn {
 }
 
 // navCols is the nav pane's current width — navWidth, plus the stat
-// column when one is showing.
+// column when one is showing, or workNavWidth for the wide work board.
 func (m Model) navCols() int {
+	if m.workMode && !m.workNarrow {
+		return workNavWidth
+	}
 	if m.statCol == statColOff {
 		return navWidth
 	}
@@ -1392,8 +1601,7 @@ func frame(title, body, foot string, focused bool, w, h int) string {
 		h = 4
 	}
 	inner := w - 4 // "│ " left, " │" right
-	top := ansitrunc.String("─ "+title+" ", uint(w-2))
-	top += strings.Repeat("─", w-2-lipgloss.Width(top))
+	top := boxEdge(title, w)
 	feet := strings.Split(strings.TrimRight(foot, "\n"), "\n")
 	if len(feet) > h-2 {
 		feet = feet[:h-2]
@@ -1416,10 +1624,20 @@ func frame(title, body, foot string, focused bool, w, h int) string {
 	return b.String()
 }
 
+// boxEdge is a w-wide box's top edge between its corners, the title
+// embedded after one rule cell.
+func boxEdge(title string, w int) string {
+	top := ansitrunc.String("─ "+title+" ", uint(w-2))
+	return top + strings.Repeat("─", w-2-lipgloss.Width(top))
+}
+
 func (m Model) View() string {
 	if m.picking {
 		return frame("new session", m.viewPicker(m.pickerBody()), m.pickerHints(),
 			m.focused, m.width, m.height)
+	}
+	if m.workMode {
+		return m.viewWork()
 	}
 	return frame("sessions", m.viewNav(), m.viewFooter(),
 		m.focused, m.width, m.height)
@@ -1433,7 +1651,7 @@ func (m Model) sessionCount() int {
 func (m Model) viewNav() string {
 	var b strings.Builder
 	b.WriteString(titleStyle.Render("coop") + "  " +
-		footStyle.Render(fmt.Sprintf("%d sessions", m.sessionCount())) + "\n\n")
+		footStyle.Render(m.headerCounts()) + "\n\n")
 
 	if m.sessionCount() == 0 {
 		b.WriteString("no sessions — start one by using the n key\n")
@@ -1608,6 +1826,12 @@ func (m Model) viewPicker(avail int) string {
 
 func (m Model) viewFooter() string {
 	inner := m.width - 4 // frame() draws "│ " and " │"
+	if m.confirmLaunch != "" {
+		return viewConfirm(inner, m.launchQuestion(), "y launch", "esc cancel")
+	}
+	if m.confirmDone != "" {
+		return viewConfirm(inner, "done "+work.ShortSlug(m.confirmDone)+"?", "y confirm", "esc cancel")
+	}
 	if m.confirmQuit {
 		return viewConfirm(inner, "quit coop?", "y quit", "k kill all & quit", "esc cancel")
 	}
@@ -1627,10 +1851,24 @@ func (m Model) viewFooter() string {
 
 	hints := []string{"↑/↓ select", "enter focus", "n new", m.arbiterHint(), "? help"}
 	switch {
+	case m.workAdding:
+		hints = []string{"enter add", "esc cancel"}
+		prompt := footStyle.Render("add to "+m.workAddRepoName()+": ") + m.workText + "▌"
+		foot := prompt + "\n" + flowHints(hints, inner)
+		if box != "" {
+			foot = box + "\n\n" + foot
+		}
+		return foot
+	case m.workMode:
+		hints = m.workHints()
+		if overflow && !m.showHelp {
+			hints = append([]string{"pgup/pgdn scroll"}, hints...)
+		}
 	case m.showHelp:
 		hints = []string{"↑/↓ select", "enter focus", "tab next input",
 			"shift+←/→ switch pane", "0-9 answer", "space apply suggestion",
 			"bksp erase", "/ command", "n new", "d duplicate", "x kill", "s stats", m.arbiterHint(),
+			"w work board",
 			"pgup/pgdn scroll msg", "q quit", "? close"}
 	default:
 		// Contextual chips, most actionable first — rows are scarce at

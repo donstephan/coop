@@ -37,3 +37,19 @@ func TestForkCommand(t *testing.T) {
 		t.Errorf("ForkCommand = %q, want %q", got, want)
 	}
 }
+
+func TestPromptCommand(t *testing.T) {
+	got := PromptCommand("claude", "/coop:sdd it's")
+	if want := `claude '/coop:sdd it'\''s'`; got != want {
+		t.Errorf("got %q want %q", got, want)
+	}
+}
+
+func TestUniqueSessionName(t *testing.T) {
+	if got := UniqueSessionName([]string{"sprocket-v2-work-board"}, "sprocket-v2-work-board"); got != "sprocket-v2-work-board-2" {
+		t.Errorf("got %q", got)
+	}
+	if got := UniqueSessionName(nil, "a.b:c"); got != "a-b-c" {
+		t.Errorf("got %q", got)
+	}
+}

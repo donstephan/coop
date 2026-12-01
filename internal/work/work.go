@@ -33,6 +33,8 @@ type Card struct {
 	From    string `json:"from,omitempty"`
 	After   string `json:"after,omitempty"`
 	Waiting bool   `json:"waiting,omitempty"` // not done, After set, that card exists and is not done
+	Detail  string `json:"detail,omitempty"`  // "4/9" implementing, "7 tasks" planned
+	Preview string `json:"-"`                 // file the board previews for this card
 }
 
 const maxSlug = 80
@@ -179,6 +181,8 @@ func load(repo, slug string, tagged map[string]bool) Card {
 		c.Title = slug
 	}
 	c.Waiting = waiting(repo, c)
+	c.Detail = detailOf(dir, c.Stage)
+	c.Preview = previewOf(dir, c.Stage)
 	return c
 }
 

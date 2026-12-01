@@ -34,7 +34,8 @@ go build -o /tmp/coop-e2e ./cmd/coop
 # Sessions get distinct start dirs: the TUI groups by session_path
 # basename and no longer shows session names, so the dir basename is
 # what wait_for finds in the list.
-mkdir -p "$TMPD/stub" "$TMPD/zstub"
+mkdir -p "$TMPD/stub" "$TMPD/zstub/.git" "$TMPD/zstub/.coop/work/2026-01-01-smoke-card"
+printf 'smoke card\n' > "$TMPD/zstub/.coop/work/2026-01-01-smoke-card/task.md"
 tmux -L "$SOCKET" new-session -d -s stub -c "$TMPD/stub" \
   "sleep 3; printf 'Do you want to proceed?\n❯ 1. Yes\n  2. No\n\a'; printf '{\"hook_event_name\":\"PermissionRequest\",\"session_id\":\"stub\",\"cwd\":\"$TMPD/stub\",\"tool_name\":\"Bash\",\"tool_input\":{\"command\":\"rm -rf build/\"}}' | /tmp/coop-e2e hook; sleep 300"
 tmux -L "$SOCKET" set -g monitor-bell on
@@ -149,6 +150,25 @@ done
 tmux -L "$SOCKET" display -p -t "$live" '#{pane_start_command}' \
   | grep -q "zstub" || { echo "FAIL: live pane never retargeted" >&2; exit 1; }
 echo "ok: retarget on selection change"
+
+# The work board: w opens it, → focuses the board and shows the card
+# from zstub's store, w closes it. Launch is not exercised (the fake
+# claude takes no arguments), the same accepted gap as duplicate.
+tmux -L "$SOCKET" send-keys -t "$nav" "w"
+wait_for "rv im pl in" "$nav"
+tmux -L "$SOCKET" send-keys -t "$nav" Right
+wait_for "smoke-card" "$nav"
+tmux -L "$SOCKET" send-keys -t "$nav" "w"
+for _ in $(seq 40); do
+  tmux -L "$SOCKET" capture-pane -p -t "$nav" | grep -q "rv im pl in" || break
+  sleep 0.25
+done
+if tmux -L "$SOCKET" capture-pane -p -t "$nav" | grep -q "rv im pl in"; then
+  echo "FAIL: work board never closed" >&2
+  tmux -L "$SOCKET" capture-pane -p -t "$nav" >&2
+  exit 1
+fi
+echo "ok: work board opens and closes"
 
 # Create a session from the picker: n opens it, enter creates newproj.
 tmux -L "$SOCKET" send-keys -t "$nav" "n"

@@ -243,6 +243,105 @@ Sessions you start outside coop get none of these grants (and none of the
 skills, below); `coop work` still works there, it just asks. So does a session
 launched with `-hooks=false`, which gets no settings file at all.
 
+## Resurfacing
+
+Capture only helps if the cards come back. Two things bring them back: every
+session is told what is open, and the hub has a board.
+
+### The session-start note
+
+When coop launches a session, `coop hook` answers its `SessionStart` event
+with a short note: follow-ups for this repo are captured with
+`coop work add "<what and why>" [--after <slug>]` and listed with
+`coop work ls`, then one line per open card — `stage  slug — title`, in board
+order (review, implementing, planned, specced, inbox), a waiting card marked
+with what it waits on. It lists at most 15 cards and ends `…and N more`;
+titles are flattened to one line and cut at 120 characters. The repo is the
+git root of the session's working directory; outside any repo there is no
+note. It is sent on **every** `SessionStart` source, `compact` included — the
+failure it guards against is a session that has forgotten, 200k tokens in. It
+is joined to the toolbox note when there is one, and nothing is written to
+disk. Sessions you start outside coop do not get it.
+
+### The board
+
+`w` in the hub opens the work board; `w` again returns to the sessions. It has
+two columns: every repo on the left, the selected repo's cards on the right.
+The repos are those in `config.json` plus the repo of every live session. The
+nav widens to 72 columns for it; in a terminal too narrow to leave the preview
+40 columns, it keeps its usual width and shows one column at a time, `→`
+swapping to the board and `←` back.
+
+```
+ repo          rv im pl in      REVIEW
+▸coop        ●  2  1  1  3        hook-nudges
+ sprocket-v2 ●  1  ·  ·  2      IMPLEMENTING
+ dotfiles       ·  ·  ·  1      ● toolbox-v2                4/9
+                                PLANNED
+                                  arbiter-channels          7 tasks
+                                INBOX
+                                  footer-stale-old     from arbiter
+                                  revisit-gh-shim      ⏳ toolbox-v2
+```
+
+- In the repo column, `●` means a session is live in that repo, and `·` is
+  zero. `rv im pl in` are review, implementing, planned (specced included)
+  and inbox counts. Repos with a card in review sort first, then by how much
+  is open.
+- On the board, cards sit under REVIEW, IMPLEMENTING, PLANNED, SPECCED and
+  INBOX (an empty heading is left out), shown by slug without its date.
+  `●` means a live session was launched on that card.
+- The right-hand text is `⏳ <card>` when the card is waiting — it beats
+  everything, so a blocked card never looks free — else the detail (`4/9`
+  checkboxes from `run/progress.md` while implementing, `7 tasks` from the
+  plan's `### Task` headings when planned), else `from <card>` for a card
+  filed from another.
+- **Waiting cards are listed but not counted.** The numbers in the repo
+  column and in the sessions header (`5 sessions · 2 review · 3 inbox`) mean
+  "things you could pick up now"; a blocked card is not one.
+- The preview on the right shows the card: its session if one is live, else the
+  first of `run/review.md` (review only), `plan.md`, `spec.md`, `task.md`,
+  rendered as markdown by `coop view` and paged with `less`. Rendering needs
+  nothing installed beyond `less`; a host without it gets the raw text. Hard
+  line breaks inside a list item are kept as written.
+
+The board is read from the store, not kept: it is rescanned every fifth poll
+tick and immediately on opening and after an add or a done.
+
+| Focus | Key | Action |
+|---|---|---|
+| repos | `↑↓` `j` `k` | move; the board follows |
+| repos | `→` `l` `enter` | focus the board |
+| board | `↑↓` `j` `k` | move between cards |
+| board | `←` `h` `esc` | back to repos |
+| board | `enter` | launch or jump (below) |
+| board | `D` | confirm, then mark the card done (`dismissed in coop`) |
+| either | `+` | prompt for text, `coop work add` in the selected repo |
+| either | `w`, or `esc` from repos | back to sessions |
+
+Clicking selects a row in either column.
+
+### Launching from a card
+
+`enter` on a card does the first that applies:
+
+| Card | What happens |
+|---|---|
+| has a live session | jump to that session; never a second one |
+| waiting | asks `<card> waits on <other> — launch anyway?`; `y` goes on, anything else cancels |
+| inbox | new session running `/coop:brainstorm <slug>` |
+| specced | new session running `/coop:plan <slug>` |
+| planned | new session running `/coop:sdd <slug>` |
+| implementing, no session | new session running `/coop:sdd <slug>` — its own resume-or-discard question takes over |
+| review | nothing to launch; waiting on your commit and `/coop:ledger close` |
+
+The new session is named `<repo>-<card without date>`, starts in the repo
+root, and is tagged with the card in a tmux pane option, `@coop_card`, which
+is what the board's `●` reads; anyone on the socket can write it, so the
+worst a forged value does is a wrong `●`. Under `-plugin=false` launch still
+starts the session, but it has no `/coop:*` skills, so the slash command it
+opens with does nothing useful.
+
 ## What to do by hand
 
 coop does not touch `~/.claude`. If you used superpowers or personal `sdd` /

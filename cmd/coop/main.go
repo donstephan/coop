@@ -209,6 +209,12 @@ func main() {
 		os.Exit(runToolsCLI(os.Args[1:], os.Stdout, os.Stderr))
 	}
 
+	// The board preview's renderer, run inside the live pane once per
+	// card shown, so it is dispatched before flags like the rest.
+	if isViewCmd(os.Args[1:]) {
+		os.Exit(runViewCLI(os.Args[1:], paneWidth(), os.Stdout, os.Stderr))
+	}
+
 	// Capture is called from inside sessions and must not pay for a TUI.
 	if isWorkCmd(os.Args[1:]) {
 		cwd, err := os.Getwd()
@@ -356,7 +362,18 @@ func main() {
 		settingsFor:    sessionSettingsPath,
 	}
 	m := tui.New(tm, splitCmds(*cmds), hubSession, *socket,
-		os.Getenv("TMUX_PANE"), *claudeCmd, launch.command, loadRepos, addRepo, ttl)
+		os.Getenv("TMUX_PANE"), *claudeCmd, launch.command, loadRepos, addRepo, ttl).
+		WithWork(&tui.WorkStore{
+			Boards: work.Boards,
+			Add: func(repo, text string) error {
+				_, err := work.Add(repo, text, work.AddOptions{}, time.Now())
+				return err
+			},
+			Done: func(repo, slug, reason string) error {
+				return work.Done(repo, []string{slug}, reason, time.Now())
+			},
+			Coop: exe, // "" when unresolved: the preview pages raw text
+		})
 	final, err := tea.NewProgram(m, tea.WithAltScreen(), tea.WithReportFocus(),
 		tea.WithMouseCellMotion()).Run()
 	if fm, ok := final.(tui.Model); ok {

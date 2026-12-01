@@ -52,3 +52,27 @@ func parseMarkedPane(out string) string {
 	}
 	return ""
 }
+
+// ViewFileCmd is the live pane's pager on one file. LESS= keeps an
+// inherited -F from quitting at once and LESSSECURE=1 turns off shell
+// escapes and the editor; -c paints from the top down, since by default
+// less scrolls up from the bottom and a short card in a freshly respawned
+// pane would sit at its foot. The loop reopens after q, and the unconditional
+// sleep keeps a vanished file from spinning the pane. Without less the
+// file is cat'd and the pane parks.
+//
+// coop, when not "", is the running binary: the file is rendered as
+// markdown by `coop view` and paged with -R, which passes colours and
+// nothing else. stderr joins the pipe so a render error is read in the
+// pager instead of being wiped by it, and a binary that has gone (a
+// rebuild mid-session) falls back to plain less rather than an empty pane.
+func ViewFileCmd(coop, path string) string {
+	plain := "LESS= LESSSECURE=1 less -c -- " + shq(path)
+	page := plain
+	if coop != "" {
+		page = "if [ -x " + shq(coop) + " ]; then " + shq(coop) + " view -- " + shq(path) +
+			" 2>&1 | LESS= LESSSECURE=1 less -R -c; else " + plain + "; fi"
+	}
+	return "if command -v less >/dev/null 2>&1; then while :; do " + page +
+		"; sleep 1; done; else cat -- " + shq(path) + "; exec sleep infinity; fi"
+}
