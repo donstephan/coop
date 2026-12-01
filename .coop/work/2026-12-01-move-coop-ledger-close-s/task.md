@@ -1,0 +1,3 @@
+from: 2026-12-01-work-board
+
+Move /coop:ledger close's entry bookkeeping into the CLI: a coop work ledger close verb that takes the commit subject and the entries being closed, appends them to closed.md with their ↳ subject line, then rewrites open.md without them in one step that is safe against concurrent appends — the skill currently hand-rolls this with shell, and on 2026-12-01 a non-matching grep in an && chain followed by a ; redirect truncated open.md (entries had to be rebuilt by hand). The skill then calls the verb like every other coop work call and never edits the ledger files itself.

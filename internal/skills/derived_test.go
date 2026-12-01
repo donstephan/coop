@@ -11,8 +11,9 @@ import (
 // The derived skills are superpowers with coop's rules applied. The
 // forbidden strings are the ways a surviving upstream sentence would send
 // the model somewhere coop does not go: a git write, a worktree, a browser
-// tool, a superpowers skill or directory, or a coop path built inside
-// $(…), which the injected grants do not match.
+// tool, a superpowers skill or directory, a coop path built inside
+// $(…), which the injected grants do not match, or a `>>` onto a ledger
+// file that only coop work ledger may write.
 func TestDerivedSkills(t *testing.T) {
 	dir := filepath.Join(t.TempDir(), "plugin")
 	if err := WritePlugin(dir); err != nil {
@@ -20,7 +21,7 @@ func TestDerivedSkills(t *testing.T) {
 	}
 	forbidden := []string{"superpowers:", "docs/superpowers", "git commit",
 		"git add", "worktree", "visual-companion", "Visual Companion",
-		"browser", ".sdd/", ".ledger/", "$(coop"}
+		"browser", ".sdd/", ".ledger/", "$(coop", ">>"}
 	want := map[string][]string{
 		"brainstorm": {"name: brainstorm", "coop work add", "coop work path",
 			"--from", "/coop:plan", "/coop:tdd", "spec.md",
@@ -28,8 +29,8 @@ func TestDerivedSkills(t *testing.T) {
 			"builder-check-prompt.md"},
 		"plan": {"name: plan", "coop work path", "plan.md", "**Files:**",
 			"**Covering tests:**", "/coop:sdd"},
-		"tdd": {"name: tdd", "writing-good-tests.md", "coop work ledger",
-			"open.md"},
+		"tdd": {"name: tdd", "writing-good-tests.md", "coop work ledger add",
+			"--files"},
 		"debug": {"name: debug", "root-cause-tracing.md",
 			"defense-in-depth.md", "condition-based-waiting.md", "/coop:tdd",
 			"/coop:brainstorm", "coop work add", "NEEDS_CONTEXT"},

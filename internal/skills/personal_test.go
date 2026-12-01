@@ -11,20 +11,24 @@ import (
 // the work store. The forbidden strings are what a surviving sentence from
 // the personal copies would look like: the old store directories, the
 // leftover artifacts of an older sdd, a superpowers reference, or a coop
-// path built inside $(…), which the injected grants do not match.
+// path built inside $(…), which the injected grants do not match. A `>>` or
+// `sed -i` is a skill editing the ledger by hand, which only coop work
+// ledger may do: on 2026-12-01 a hand-rolled close truncated open.md.
 func TestMovedSkills(t *testing.T) {
 	dir := filepath.Join(t.TempDir(), "plugin")
 	if err := WritePlugin(dir); err != nil {
 		t.Fatal(err)
 	}
 	forbidden := []string{"superpowers", ".sdd/", ".ledger/", "worktrees/",
-		"land.patch", "$(coop"}
+		"land.patch", "$(coop", ">>", "sed -i"}
 	want := map[string][]string{
 		"sdd": {"name: sdd", "coop work path", "coop work run",
 			"coop work claims", "coop work ledger", "coop work add",
-			"--from", "plan.md", "Covering tests", "open.md"},
+			"--from", "plan.md", "Covering tests", "coop work ledger add"},
 		"ledger": {"name: ledger", "coop work ledger", "coop work done",
-			"--reason", "git add", "git commit -F", "| <slug>"},
+			"--reason", "git add", "git commit -F", "| <slug>",
+			"coop work ledger add", "coop work ledger ls",
+			"coop work ledger close", "--subject", "finished:"},
 	}
 	for name, wants := range want {
 		t.Run(name, func(t *testing.T) {

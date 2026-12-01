@@ -101,6 +101,9 @@ checkout). Outside any repo it says so and creates nothing.
 | `coop work run <slug>` | Create the card's self-ignoring `run/` if needed; print it. |
 | `coop work claims` | Every card whose `run/run.md` exists with a `## Manifest` section, whatever its stage: its slug, the date (the file's modification time), and the paths listed under that heading. |
 | `coop work ledger` | Create the self-ignoring `.coop/ledger/` if needed; print it. |
+| `coop work ledger add --files a,b [--slug S] "<summary>"` | Append one entry to `open.md`, stamped with the current time, and print it. Paths are repo-relative; a `\|`, a newline or a control character in any field is an error, as is a `--slug` naming no card. |
+| `coop work ledger ls` | The open entries, numbered from 1, oldest first. |
+| `coop work ledger close --subject S <n>...` | Move the numbered entries to `closed.md`, each followed by `  ↳ S`, and rewrite `open.md` without them. Prints the closed lines, then `finished: <slug>` for each card no entry still open carries. One bad number and nothing is written. |
 
 Flags go before or after the text, either way round. Errors are one line on
 stderr and exit 1; usage mistakes exit 2.
@@ -194,12 +197,23 @@ only you can say which — the skill asks rather than clearing it.
 
 ### The ledger and `done`
 
+The skills never edit the ledger's files: `/coop:tdd`, `/coop:sdd` and
+`/coop:ledger write` add entries with `coop work ledger add`, and
+`/coop:ledger close` moves them with `coop work ledger close`. Both take an
+exclusive lock on `.coop/ledger/.lock`, and close writes `closed.md` before it
+swaps a rewritten `open.md` into place, so an entry another session adds
+mid-close survives and a crash leaves an entry in both files rather than
+neither. That is the reason the verbs exist: a hand-rolled close in shell once
+truncated `open.md`. Numbers are positions in `ls`; adds only ever join the
+end, so only a second close running at once can renumber the list, and the
+skill re-reads `ls` immediately before closing and checks what was printed.
+
 `/coop:ledger close` marks a card done only when **no entry still open in the
 ledger carries its slug**: a run's entry closing while a later review-fix entry
 for the same card stays open leaves the card in review. A card `coop work ls`
 still shows as **implementing** is never marked done — the skill names it to
-you instead. For the cards that are finished it runs one `coop work done` with
-all of them, the commit subject as the reason, then prints what to run — one
+you instead. The close verb reports which cards it finished; for those it
+runs one `coop work done` with all of them, the commit subject as the reason, then prints what to run — one
 `git add` per finished card's directory (as `coop work path` prints it; `run/`
 ignores itself, so this stages `task.md`, `spec.md`, `plan.md` and `done.md`
 together), then the commit, reading `COMMIT_MSG` from the ledger directory:

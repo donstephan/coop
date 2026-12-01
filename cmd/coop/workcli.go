@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"io"
 	"sort"
+	"strconv"
 	"strings"
 	"time"
 
@@ -19,6 +20,7 @@ func isWorkCmd(args []string) bool {
 
 func workUsage(w io.Writer) {
 	fmt.Fprintln(w, "usage: coop work <add|ls|path|done|run|claims|ledger> [args]")
+	fmt.Fprintln(w, "       coop work ledger <add --files a,b [--slug s] summary|ls|close --subject s n...>")
 }
 
 // workFlags says which flags a verb takes and whether each wants a value.
@@ -32,6 +34,10 @@ var workFlags = map[string]map[string]bool{
 	"run":    {},
 	"claims": {},
 	"ledger": {},
+	// The ledger's subverbs, dispatched as "ledger <sub>".
+	"ledger add":   {"files": true, "slug": true},
+	"ledger ls":    {},
+	"ledger close": {"subject": true},
 }
 
 func parseWorkArgs(verb string, args []string) (pos []string, flags map[string]string, ok bool) {
@@ -73,12 +79,17 @@ func runWorkCLI(args []string, cwd string, now func() time.Time, stdout, stderr 
 		workUsage(stderr)
 		return 2
 	}
-	verb := args[1]
-	if _, known := workFlags[verb]; !known {
+	verb, rest := args[1], args[2:]
+	if _, known := workFlags[verb]; !known || strings.Contains(verb, " ") {
 		workUsage(stderr)
 		return 2
 	}
-	pos, flags, ok := parseWorkArgs(verb, args[2:])
+	if verb == "ledger" && len(rest) > 0 {
+		if _, sub := workFlags["ledger "+rest[0]]; sub {
+			verb, rest = "ledger "+rest[0], rest[1:]
+		}
+	}
+	pos, flags, ok := parseWorkArgs(verb, rest)
 	if !ok {
 		workUsage(stderr)
 		return 2
@@ -88,8 +99,22 @@ func runWorkCLI(args []string, cwd string, now func() time.Time, stdout, stderr 
 		ok = len(pos) == 1
 	case "done":
 		ok = len(pos) >= 1
+	case "ledger add":
+		ok = len(pos) == 1 && flags["files"] != ""
+	case "ledger close":
+		ok = len(pos) >= 1 && flags["subject"] != ""
 	default:
 		ok = len(pos) == 0
+	}
+	var nums []int
+	if verb == "ledger close" {
+		for _, p := range pos {
+			n, err := strconv.Atoi(p)
+			if err != nil {
+				ok = false
+			}
+			nums = append(nums, n)
+		}
 	}
 	if !ok {
 		workUsage(stderr)
@@ -154,6 +179,31 @@ func runWorkCLI(args []string, cwd string, now func() time.Time, stdout, stderr 
 			return fail(err)
 		}
 		fmt.Fprintln(stdout, dir)
+	case "ledger add":
+		e, err := work.LedgerAdd(repo, strings.Split(flags["files"], ","), pos[0], flags["slug"], now())
+		if err != nil {
+			return fail(err)
+		}
+		fmt.Fprintln(stdout, e)
+	case "ledger ls":
+		lines, err := work.LedgerList(repo)
+		if err != nil {
+			return fail(err)
+		}
+		for i, l := range lines {
+			fmt.Fprintf(stdout, "%d %s\n", i+1, l)
+		}
+	case "ledger close":
+		closed, finished, err := work.LedgerClose(repo, flags["subject"], nums)
+		if err != nil {
+			return fail(err)
+		}
+		for _, l := range closed {
+			fmt.Fprintln(stdout, l)
+		}
+		for _, s := range finished {
+			fmt.Fprintf(stdout, "finished: %s\n", s)
+		}
 	}
 	return 0
 }

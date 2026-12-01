@@ -21,33 +21,39 @@ Anything else: say the three forms and stop.
 
 ## Files
 
-All in the directory `coop work ledger` prints. Run it first, as its own
-Bash command — never inside `$(…)`, never chained with `&&` — and use the
-path it printed; coop lets it run without a prompt only as a plain
-command. It creates the directory, self-ignoring, on first use. Below,
-LEDGER is that path.
+Every change to the ledger goes through `coop work ledger`, and you never
+edit its files yourself — not with Write, a shell redirect or `sed`.
+Other sessions add entries concurrently; the command takes a lock that a
+hand edit does not, and a hand-rolled close once truncated `open.md`. Run
+each `coop work ledger …` call as its own Bash command — never inside
+`$(…)`, never chained with `&&` — since coop lets it run without a prompt
+only as a plain command.
 
-- `open.md` — one entry per line, append-only. Never rewrite or reorder
-  lines except to remove entries during **close**. Other sessions append
-  to this file concurrently; always append with `>>`, never Write the
-  whole file.
-- `closed.md` — entries moved out of `open.md`, each followed by the
-  subject line it was committed under.
-- `COMMIT_MSG` — the most recent drafted message. Overwritten on every
-  close.
+- `coop work ledger add --files a.go,b.go [--slug <slug>] "<summary>"` —
+  stamps the time, appends one entry and prints it.
+- `coop work ledger ls` — the open entries, numbered from 1, oldest
+  first. These numbers are what **close** takes.
+- `coop work ledger close --subject "<subject>" <numbers>…` — moves those
+  entries to `closed.md`, each followed by `↳ <subject>`, and removes
+  them from `open.md`. It prints the lines it closed, then one
+  `finished: <slug>` line per card that no entry still open carries. A
+  bad number writes nothing.
+- `coop work ledger` — prints the ledger directory, LEDGER below. The one
+  file in it you write is `COMMIT_MSG`, the most recent drafted message,
+  overwritten on every close.
 
-Entry format, exactly one line:
+An entry, as `ls` prints it after its number:
 
 ```
 - YYYY-MM-DD HH:MM | path/one.ts, path/two.tsx | one-sentence summary | <slug>
 ```
 
-Paths are repo-relative, comma-separated, and are what **close** matches
-on, so list every file the unit touched — not just the interesting ones.
-The fourth field is the slug of the work-store card the entry belongs to,
-and it is optional: a three-field line, ending after the summary, is a
-valid entry everywhere in this skill. `/coop:sdd` and `/coop:tdd` append
-lines in this same format.
+Paths are repo-relative and are what **close** matches on, so list every
+file the unit touched — not just the interesting ones. The fourth field
+is the slug of the work-store card the entry belongs to, and it is
+optional: a three-field line, ending after the summary, is a valid entry
+everywhere in this skill. `/coop:sdd` and `/coop:tdd` add entries with
+the same command.
 
 ## write
 
@@ -58,20 +64,21 @@ lines in this same format.
    parallel session.
 2. If free text follows `write`, that is the summary verbatim. Otherwise
    write one sentence in the imperative, the way a commit body bullet
-   reads: what changed and why, not how.
-3. Attach the slug when this session is working on a card — it was
-   started from one, or created one (`/coop:brainstorm` does). Otherwise
-   leave the field off: a direct fix need not have a card.
-4. If the work spans clearly separate concerns, append one entry per
-   concern rather than one blob — close matches per entry.
-5. Append the line(s) to `LEDGER/open.md` and print them back.
+   reads: what changed and why, not how. It may not contain `|`.
+3. Pass `--slug` when this session is working on a card — it was started
+   from one, or created one (`/coop:brainstorm` does). Otherwise leave it
+   off: a direct fix need not have a card.
+4. If the work spans clearly separate concerns, add one entry per concern
+   rather than one blob — close matches per entry.
+5. Run `coop work ledger add` once per entry; it prints each back.
 
 ## close
 
-1. Read `LEDGER/open.md`. If empty, say so and stop.
+1. Run `coop work ledger ls`. If it prints nothing, say the ledger is
+   empty and stop.
 2. Pick the entries being committed:
-   - If entry numbers were given, use those (numbered as listed by
-     **show**).
+   - If entry numbers were given, use those (numbered as `ls` prints
+     them).
    - Else run `git diff --cached --name-only`. If anything is staged,
      select every entry whose path list overlaps the staged set. Report
      any staged file that no entry covers and any selected entry with
@@ -92,16 +99,25 @@ lines in this same format.
    - After writing it (step 4) and before printing it, check the subject
      length: `head -n 1 LEDGER/COMMIT_MSG | awk 'length > 72'` must
      print nothing. If it prints anything, shorten and rewrite the file.
-4. Write it to `LEDGER/COMMIT_MSG` and print it.
-5. Mark finished cards done. Collect the slugs carried by the selected
-   entries. A card is finished only if **no entry remaining in
-   `open.md` carries its slug** — remaining meaning every entry not
-   selected for this close. A run entry closing while a later review-fix
-   entry for the same card stays open leaves that card in review.
-   Then run `coop work ls --all --json` as its own command and drop any
-   finished card it reports with stage `implementing`: its run is still
-   in progress (or was abandoned) and only your partner can say which.
-   Do not mark it done — name the card to your partner and say why.
+4. Run `coop work ledger` for LEDGER, write the message to
+   `LEDGER/COMMIT_MSG` and print it.
+5. Close the entries. Run `coop work ledger ls` once more: new entries
+   only ever join the end, but another session's close may have
+   renumbered the list since step 1, so re-read the numbers of the
+   entries you selected. Then run
+   `coop work ledger close --subject "<subject>" <numbers>…` with the
+   subject line from step 3. Check that the lines it printed are the
+   entries you selected; if they are not, stop and show your partner
+   both, since `closed.md` now holds the wrong ones. If it fails, it
+   wrote nothing: report its error and stop.
+6. Mark finished cards done. The `finished: <slug>` lines from step 5
+   name the cards no entry still open carries — a run entry closing
+   while a later review-fix entry for the same card stays open leaves
+   that card in review, and it is not listed. Run
+   `coop work ls --all --json` as its own command and drop any finished
+   card it reports with stage `implementing`: its run is still in
+   progress (or was abandoned) and only your partner can say which. Do
+   not mark it done — name the card to your partner and say why.
    For the cards left, run one
    `coop work done <slug>... --reason "<subject>"` with all of them and
    the subject line as the reason. It asks your partner for permission;
@@ -111,8 +127,8 @@ lines in this same format.
    first and refuses the whole batch when one is unknown. Report the
    unknown slug(s) it named, run it again with only the valid ones, and
    carry on with the close. A card that never got marked is left out of
-   step 6.
-6. For each card marked done in step 5, run `coop work path <slug>` as
+   step 7.
+7. For each card marked done in step 6, run `coop work path <slug>` as
    its own command and use the directory it prints — never build the
    path yourself. Print the exact commands for your partner to run: one
    `git add <that directory>` per card, so the card's committed files
@@ -128,16 +144,12 @@ lines in this same format.
    Say that if they abandon the commit, those cards are left falsely
    done, just as the entries are left in `closed.md`; deleting a card's
    `done.md` reopens it.
-7. Move the selected lines from `open.md` to `closed.md` — append to
-   `closed.md` first (each line followed by `  ↳ <subject>`), then delete
-   those exact lines from `open.md` with `sed -i` by line content, not by
-   line number, because another session may have appended meanwhile.
 8. Stop. Do not run `git commit`, `git add`, or any other git write
    command, and do not offer to.
 
 ## show
 
-Print `LEDGER/open.md` numbered from 1, oldest first, each entry with its
+Run `coop work ledger ls` and print its entries as numbered, each with its
 slug field when it has one. Where two or more entries share any path,
-mention that they would close together under a staged commit. If
-`open.md` is missing or empty, say the ledger is empty.
+mention that they would close together under a staged commit. If it
+prints nothing, say the ledger is empty.

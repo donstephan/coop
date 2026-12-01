@@ -190,16 +190,16 @@ When it can't prove it, serialize — that is always correct.
    them re-read exactly what the run changed without untangling it from
    their concurrent work.
 3. Record the run in the ledger, so it reaches `/coop:ledger close` and
-   the commit message. Run `coop work ledger` as its own command; it
-   prints the ledger directory. Append with `>>` to `open.md` in that
-   directory exactly one line:
+   the commit message, with exactly one command, run as its own Bash
+   command:
 
    ```
-   - YYYY-MM-DD HH:MM | <every manifest path, comma-separated> | <one-sentence summary> | <slug>
+   coop work ledger add --files <every manifest path, comma-separated> --slug <slug> "<one-sentence summary>"
    ```
 
    The summary is imperative, the way a commit body bullet reads: what
-   changed and why, not how.
+   changed and why, not how; it may not contain `|`. The command stamps
+   the time and prints the entry. Never edit the ledger's files yourself.
 4. File what is left over. For each review finding you deliberately did
    not fix, and each concern in `progress.md` left open, run
    `coop work add "<finding, with file:line>" --from <slug>` — one

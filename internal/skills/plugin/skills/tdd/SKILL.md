@@ -337,18 +337,18 @@ partner does all git. The change stays in the working tree.
 Once the suite is green, record the change in the ledger so it reaches
 `/coop:ledger close` the same way a planned run does:
 
-1. Run `coop work ledger` as its own Bash command (never inside `$(…)`,
-   never chained with `&&`). It prints the ledger directory.
-2. Append one line to `open.md` in that directory with `>>`, using the
-   path it printed:
+Run one command, as its own Bash command (never inside `$(…)`, never
+chained with `&&`):
 
-   ```
-   - YYYY-MM-DD HH:MM | path/one.go, path/two.go | one-sentence summary | <slug>
-   ```
+```
+coop work ledger add --files path/one.go,path/two.go --slug <slug> "one-sentence summary"
+```
 
-   The paths are every file you changed, repo-relative. The last field,
-   ` | <slug>`, goes on only when the work belongs to a card (you were
-   invoked with a slug, or `/coop:brainstorm` created one this session);
-   otherwise end the line after the summary.
+`--files` is every file you changed, repo-relative, comma-separated. The
+summary is imperative, the way a commit body bullet reads, and may not
+contain `|`. `--slug` goes on only when the work belongs to a card (you
+were invoked with a slug, or `/coop:brainstorm` created one this
+session); otherwise leave it off. The command stamps the time, writes the
+entry and prints it. Never edit the ledger's files yourself.
 
 Then tell your human partner what changed and that it is in the ledger.

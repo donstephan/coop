@@ -166,8 +166,8 @@ func ledgered(repo string) map[string]bool {
 	}
 	tagged := map[string]bool{}
 	for _, line := range strings.Split(string(raw), "\n") {
-		if f := strings.Split(line, "|"); len(f) >= 4 {
-			tagged[strings.TrimSpace(f[3])] = true
+		if e, ok := ParseEntry(line); ok && e.Slug != "" {
+			tagged[e.Slug] = true
 		}
 	}
 	return tagged

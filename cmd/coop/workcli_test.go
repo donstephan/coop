@@ -227,3 +227,57 @@ func TestWorkCLIAddRejectsBadSlug(t *testing.T) {
 		}
 	}
 }
+
+func TestWorkCLILedger(t *testing.T) {
+	repo := newWorkRepo(t)
+	slug := strings.TrimSpace(mustWork(t, repo, "add", "Footer stale"))
+
+	line1 := "- 2026-12-01 09:00 | a.go, b.go | Fix the footer | " + slug
+	if got := mustWork(t, repo, "ledger", "add", "--files", "a.go, b.go", "--slug", slug, "Fix the footer"); got != line1+"\n" {
+		t.Fatalf("ledger add = %q", got)
+	}
+	line2 := "- 2026-12-01 09:00 | c.go | Tidy up"
+	mustWork(t, repo, "ledger", "add", "Tidy up", "--files=c.go")
+
+	if got := mustWork(t, repo, "ledger", "ls"); got != "1 "+line1+"\n2 "+line2+"\n" {
+		t.Fatalf("ledger ls = %q", got)
+	}
+
+	got := mustWork(t, repo, "ledger", "close", "--subject", "fixed footer", "1")
+	if want := line1 + "\nfinished: " + slug + "\n"; got != want {
+		t.Fatalf("ledger close = %q, want %q", got, want)
+	}
+	if got := mustWork(t, repo, "ledger", "ls"); got != "1 "+line2+"\n" {
+		t.Fatalf("ls after close = %q", got)
+	}
+	closed, err := os.ReadFile(filepath.Join(repo, ".coop", "ledger", "closed.md"))
+	if err != nil || string(closed) != line1+"\n  ↳ fixed footer\n" {
+		t.Fatalf("closed.md = %q, %v", closed, err)
+	}
+
+	for _, args := range [][]string{
+		{"ledger", "add", "--files", "/abs.go", "s"},
+		{"ledger", "add", "--files", "a.go", "--slug", "2026-12-01-nope", "s"},
+		{"ledger", "close", "--subject", "s", "9"},
+	} {
+		if code, out, errs := runWork(t, repo, args...); code != 1 || out != "" || !strings.Contains(errs, "coop work:") {
+			t.Errorf("work %v = %d %q %q", args, code, out, errs)
+		}
+	}
+}
+
+func TestWorkCLILedgerUsage(t *testing.T) {
+	repo := newWorkRepo(t)
+	for _, args := range [][]string{
+		{"ledger", "frob"}, {"ledger", "ls", "x"}, {"ledger", "--subject", "s"},
+		{"ledger", "add", "s"}, {"ledger", "add", "--files", "a.go"},
+		{"ledger", "add", "--files", "a.go", "s", "t"}, {"ledger", "add", "--subject", "x", "--files", "a.go", "s"},
+		{"ledger", "close", "1"}, {"ledger", "close", "--subject", "s"},
+		{"ledger", "close", "--subject", "s", "one"},
+	} {
+		code, out, errs := runWork(t, repo, args...)
+		if code != 2 || out != "" || !strings.Contains(errs, "usage:") {
+			t.Errorf("work %v = %d %q %q", args, code, out, errs)
+		}
+	}
+}
