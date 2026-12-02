@@ -376,7 +376,11 @@ func main() {
 				_, err := work.Remove(repo, slug, force)
 				return err
 			},
-			Coop: exe, // "" when unresolved: the preview pages raw text
+			Park: func(repo, slug string) error {
+				return work.Park(repo, slug, "parked in coop", time.Now())
+			},
+			Unpark: work.Unpark,
+			Coop:   exe, // "" when unresolved: the preview pages raw text
 		})
 	final, err := tea.NewProgram(m, tea.WithAltScreen(), tea.WithReportFocus(),
 		tea.WithMouseCellMotion()).Run()

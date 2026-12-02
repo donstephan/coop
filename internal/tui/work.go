@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"path/filepath"
 	"strings"
+	"time"
 
 	tea "github.com/charmbracelet/bubbletea"
 	"github.com/charmbracelet/lipgloss"
@@ -22,6 +23,9 @@ type WorkStore struct {
 	// Remove deletes a card; it returns a *work.HeldError when open ledger
 	// entries carry the card and force is false.
 	Remove func(repo, slug string, force bool) error
+	// Park and Unpark set and clear a card's decided "not now".
+	Park   func(repo, slug string) error
+	Unpark func(repo, slug string) error
 	// Coop is the running binary, which renders a card file as markdown
 	// in the preview (hub.ViewFileCmd); "" pages the raw text instead.
 	Coop string
@@ -300,6 +304,13 @@ func (m Model) handleWorkKey(msg tea.KeyMsg) (Model, tea.Cmd, bool) {
 			m.confirmDone, m.confirmDoneRepo = c.Slug, b.Repo
 		}
 		return m, nil, true
+	case "P":
+		// No confirm: the same key undoes it.
+		if c, ok := m.selCard(); ok {
+			b, _ := m.selBoard()
+			return m, m.workParkCmd(b.Repo, c.Slug, !c.Parked), true
+		}
+		return m, nil, true
 	case "X":
 		if c, ok := m.selCard(); ok {
 			b, _ := m.selBoard()
@@ -393,13 +404,19 @@ func cardPrompt(stage work.Stage, slug string) string {
 	return ""
 }
 
-// launchQuestion is the confirm a waiting card's launch asks.
+// launchQuestion is the confirm a waiting or parked card's launch asks.
+// Parked wins: it is the decision the human made themselves.
 func (m Model) launchQuestion() string {
+	short := work.ShortSlug(m.confirmLaunch)
+	c, ok := m.findCard(m.confirmLaunchRepo, m.confirmLaunch)
+	if ok && c.Parked {
+		return short + " is parked — unpark and launch?"
+	}
 	after := ""
-	if c, ok := m.findCard(m.confirmLaunchRepo, m.confirmLaunch); ok {
+	if ok {
 		after = work.ShortSlug(c.After)
 	}
-	return work.ShortSlug(m.confirmLaunch) + " waits on " + after + " — launch anyway?"
+	return short + " waits on " + after + " — launch anyway?"
 }
 
 // launchWindow is how many ticks a launched card refuses a second
@@ -423,7 +440,7 @@ func (m Model) launchCard(c work.Card, repo string, confirmed bool) (Model, tea.
 		m.selectedID = id
 		return m.leaveWork()
 	}
-	if c.Waiting && !confirmed {
+	if (c.Waiting || c.Parked) && !confirmed {
 		m.confirmLaunch, m.confirmLaunchRepo = c.Slug, repo
 		return m, nil
 	}
@@ -441,7 +458,18 @@ func (m Model) launchCard(c work.Card, repo string, confirmed bool) (Model, tea.
 	m.workMode = false
 	// The pollMsg after createdMsg re-pins the nav to its session width.
 	m.repin = true
-	return m, m.newSessionCmd(name, repo, hub.PromptCommand(m.claudeCmd, prompt), c.Slug)
+	cmd := m.newSessionCmd(name, repo, hub.PromptCommand(m.claudeCmd, prompt), c.Slug)
+	if c.Parked && m.work != nil && m.work.Unpark != nil {
+		// Unparked on the way so a card being worked on is back in the
+		// counts. Best-effort: a failure leaves it parked, which the board
+		// shows, and the session starts either way.
+		unpark, start := m.work.Unpark, cmd
+		cmd = func() tea.Msg {
+			_ = unpark(repo, c.Slug)
+			return start()
+		}
+	}
+	return m, cmd
 }
 
 // workLayout is the board's geometry, shared by the draw and the click
@@ -480,9 +508,17 @@ func (m Model) workLayout() workLayout {
 		return l
 	}
 	selCard, selRow := m.selCardIdx(), 0
+	// Parked cards come last (work.Boards sorts them there) under one
+	// heading of their own, whatever stage each reached.
+	heading := func(c work.Card) string {
+		if c.Parked {
+			return "PARKED"
+		}
+		return strings.ToUpper(string(c.Stage))
+	}
 	for i, c := range b.Cards {
-		if i == 0 || c.Stage != b.Cards[i-1].Stage {
-			l.board = append(l.board, boardRow{heading: strings.ToUpper(string(c.Stage)), card: -1})
+		if i == 0 || heading(c) != heading(b.Cards[i-1]) {
+			l.board = append(l.board, boardRow{heading: heading(c), card: -1})
 		}
 		if i == selCard {
 			selRow = len(l.board)
@@ -610,7 +646,10 @@ func (m Model) workBoardLines(l workLayout) []string {
 			live = "●"
 		}
 		right := c.Detail
-		if c.Waiting {
+		switch {
+		case c.Parked:
+			right = parkedAge(c.ParkedOn, m.now())
+		case c.Waiting:
 			right = "⏳ " + work.ShortSlug(c.After)
 		}
 		slugW := inner - 3
@@ -622,6 +661,18 @@ func (m Model) workBoardLines(l workLayout) []string {
 			" "+right)
 	}
 	return lines
+}
+
+// parkedAge is how long a card has been parked, in whole days ("41d"),
+// counted in local calendar days; "" when the date is unknown.
+func parkedAge(on string, now time.Time) string {
+	d, err := time.ParseInLocation("2006-01-02", on, time.Local)
+	if err != nil {
+		return ""
+	}
+	y, mo, day := now.Date()
+	today := time.Date(y, mo, day, 0, 0, 0, 0, time.Local)
+	return fmt.Sprintf("%dd", max(0, int(today.Sub(d).Hours()/24)))
 }
 
 // workBoardTitle is the board box's title: the selected repo's name.
@@ -688,22 +739,24 @@ func (m Model) workHints() []string {
 	switch {
 	case m.showHelp:
 		return []string{"↑/↓ move", "→/l/enter open board", "←/h/esc repos",
-			"enter launch", "D done", "X drop", "+ add", "click select",
+			"enter launch", "D done", "P park/unpark", "X drop", "+ add", "click select",
 			"w sessions", "esc sessions (repos)", "pgup/pgdn scroll msg",
 			"q quit", "? close"}
 	case m.workFocus == focusBoard:
-		return []string{"↑↓ card", "enter launch", "D done", "X drop", "+ add",
+		return []string{"↑↓ card", "enter launch", "D done", "P park", "X drop", "+ add",
 			"← repos", "w sessions", "? help"}
 	}
 	return []string{"↑↓ repo", "→ open board", "+ add", "w sessions", "? help"}
 }
 
-// workChangedMsg is an add, a dismissal or a removal landing; adding and
-// dropping say which.
+// workChangedMsg is an add, a dismissal, a removal or a (un)park landing;
+// the flags say which.
 type workChangedMsg struct {
-	err      error
-	adding   bool
-	dropping bool
+	err       error
+	adding    bool
+	dropping  bool
+	parking   bool
+	unparking bool
 }
 
 // workHeldMsg is an unforced removal refused because open ledger entries
@@ -742,6 +795,15 @@ func (m Model) workDoneCmd(repo, slug string) tea.Cmd {
 	return func() tea.Msg {
 		return workChangedMsg{err: done(repo, slug, "dismissed in coop")}
 	}
+}
+
+func (m Model) workParkCmd(repo, slug string, park bool) tea.Cmd {
+	if park {
+		p := m.work.Park
+		return func() tea.Msg { return workChangedMsg{err: p(repo, slug), parking: true} }
+	}
+	u := m.work.Unpark
+	return func() tea.Msg { return workChangedMsg{err: u(repo, slug), unparking: true} }
 }
 
 func (m Model) workDropCmd(repo, slug string, force bool) tea.Cmd {

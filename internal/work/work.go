@@ -33,8 +33,13 @@ type Card struct {
 	From    string `json:"from,omitempty"`
 	After   string `json:"after,omitempty"`
 	Waiting bool   `json:"waiting,omitempty"` // not done, After set, that card exists and is not done
-	Detail  string `json:"detail,omitempty"`  // "4/9" implementing, "7 tasks" planned
-	Preview string `json:"-"`                 // file the board previews for this card
+	// Parked is parked.md existing: a decided "not now" that sits beside
+	// the stage rather than replacing it. ParkedOn is that file's date line,
+	// empty when the line is not a date.
+	Parked   bool   `json:"parked,omitempty"`
+	ParkedOn string `json:"parked_on,omitempty"`
+	Detail   string `json:"detail,omitempty"` // "4/9" implementing, "7 tasks" planned
+	Preview  string `json:"-"`                // file the board previews for this card
 }
 
 const maxSlug = 80
@@ -181,9 +186,26 @@ func load(repo, slug string, tagged map[string]bool) Card {
 		c.Title = slug
 	}
 	c.Waiting = waiting(repo, c)
+	c.Parked, c.ParkedOn = parkedOf(dir)
 	c.Detail = detailOf(dir, c.Stage)
 	c.Preview = previewOf(dir, c.Stage)
 	return c
+}
+
+// parkedOf reads parked.md. Its date comes from the file's first line, not
+// its mtime, which git does not keep: a fresh checkout would make every
+// parked card look parked today.
+func parkedOf(dir string) (bool, string) {
+	raw, err := os.ReadFile(filepath.Join(dir, "parked.md"))
+	if err != nil {
+		return false, ""
+	}
+	first, _, _ := strings.Cut(string(raw), "\n")
+	first = strings.TrimSpace(first)
+	if _, err := time.Parse("2006-01-02", first); err != nil {
+		return true, ""
+	}
+	return true, first
 }
 
 // waiting reads the predecessor's stage straight off its directory rather

@@ -19,7 +19,7 @@ func isWorkCmd(args []string) bool {
 }
 
 func workUsage(w io.Writer) {
-	fmt.Fprintln(w, "usage: coop work <add|ls|path|done|rm|run|claims|ledger> [args]")
+	fmt.Fprintln(w, "usage: coop work <add|ls|path|done|rm|park|unpark|run|claims|ledger> [args]")
 	fmt.Fprintln(w, "       coop work ledger <add --files a,b [--slug s] summary|ls|close --subject s n...>")
 }
 
@@ -32,6 +32,8 @@ var workFlags = map[string]map[string]bool{
 	"path":   {},
 	"done":   {"reason": true},
 	"rm":     {"force": false},
+	"park":   {"reason": true},
+	"unpark": {},
 	"run":    {},
 	"claims": {},
 	"ledger": {},
@@ -96,7 +98,7 @@ func runWorkCLI(args []string, cwd string, now func() time.Time, stdout, stderr 
 		return 2
 	}
 	switch verb {
-	case "add", "path", "rm", "run":
+	case "add", "path", "rm", "park", "unpark", "run":
 		ok = len(pos) == 1
 	case "done":
 		ok = len(pos) >= 1
@@ -165,6 +167,14 @@ func runWorkCLI(args []string, cwd string, now func() time.Time, stdout, stderr 
 		for _, s := range woke {
 			fmt.Fprintf(stdout, "unblocked: %s\n", s)
 		}
+	case "park":
+		if err := work.Park(repo, pos[0], flags["reason"], now()); err != nil {
+			return fail(err)
+		}
+	case "unpark":
+		if err := work.Unpark(repo, pos[0]); err != nil {
+			return fail(err)
+		}
 	case "run":
 		dir, err := work.RunDir(repo, pos[0])
 		if err != nil {
@@ -229,13 +239,20 @@ func workLs(repo string, flags map[string]string, stdout io.Writer, fail func(er
 	}
 	shown := cards[:0:0]
 	for _, c := range cards {
-		if c.Stage == work.StageDone && flags["all"] == "" {
+		if (c.Stage == work.StageDone || c.Parked) && flags["all"] == "" {
 			continue
 		}
 		shown = append(shown, c)
 	}
 	sort.SliceStable(shown, func(i, j int) bool {
 		a, b := shown[i], shown[j]
+		// Done last, parked just before it: neither is work to pick up.
+		if da, db := a.Stage == work.StageDone, b.Stage == work.StageDone; da != db {
+			return db
+		}
+		if a.Parked != b.Parked {
+			return !a.Parked
+		}
 		if ra, rb := stageRank[a.Stage], stageRank[b.Stage]; ra != rb {
 			return ra < rb
 		}
@@ -264,6 +281,10 @@ func workLs(repo string, flags map[string]string, stdout io.Writer, fail func(er
 		}
 		fmt.Fprintf(stdout, "%-13s %s  %s", label, c.Slug, c.Title)
 		switch {
+		case c.Parked && c.ParkedOn != "":
+			fmt.Fprintf(stdout, "  [parked since %s]", c.ParkedOn)
+		case c.Parked:
+			fmt.Fprint(stdout, "  [parked]")
 		case c.Waiting:
 			fmt.Fprintf(stdout, "  [after %s]", c.After)
 		case c.From != "":

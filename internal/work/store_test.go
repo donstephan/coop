@@ -371,14 +371,17 @@ func TestClaims(t *testing.T) {
 
 func TestGrants(t *testing.T) {
 	want := []string{"coop work add", "coop work ls", "coop work path",
-		"coop work run", "coop work claims", "coop work ledger"}
+		"coop work run", "coop work claims", "coop work ledger", "coop work unpark"}
 	got := Grants()
 	if !reflect.DeepEqual(got, want) {
 		t.Fatalf("got %v", got)
 	}
+	// Each of these hides a card, so each is the human's call.
 	for _, g := range got {
-		if strings.HasPrefix(g, "coop work done") {
-			t.Fatalf("done must not be granted: %s", g)
+		for _, v := range []string{"done", "rm", "park"} {
+			if g == "coop work "+v {
+				t.Fatalf("%s must not be granted", g)
+			}
 		}
 	}
 }
@@ -402,5 +405,83 @@ func TestBareGrants(t *testing.T) {
 		if strings.HasPrefix(g, "coop work done") {
 			t.Fatalf("done must not be granted: %s", g)
 		}
+	}
+}
+
+func TestPark(t *testing.T) {
+	repo := t.TempDir()
+	mkCard(t, repo, "alpha", "task.md", "spec.md", "plan.md")
+
+	if err := Park(repo, "alpha", "after the release", storeNow); err != nil {
+		t.Fatal(err)
+	}
+	if got := readFile(t, filepath.Join(Root(repo), "alpha", "parked.md")); got != "2026-12-01\nafter the release\n" {
+		t.Fatalf("parked.md = %q", got)
+	}
+	c, err := Get(repo, "alpha")
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Parking keeps the stage: it sits beside it, not in place of it.
+	if !c.Parked || c.ParkedOn != "2026-12-01" || c.Stage != StagePlanned {
+		t.Fatalf("got parked=%v on=%q stage=%s", c.Parked, c.ParkedOn, c.Stage)
+	}
+
+	// A second park keeps the first date, so the age stays honest.
+	if err := Park(repo, "alpha", "again", storeNow.AddDate(0, 0, 3)); err != nil {
+		t.Fatal(err)
+	}
+	if got := readFile(t, filepath.Join(Root(repo), "alpha", "parked.md")); got != "2026-12-01\nafter the release\n" {
+		t.Fatalf("parked.md rewritten: %q", got)
+	}
+
+	if err := Park(repo, "missing", "", storeNow); err == nil {
+		t.Fatal("expected error for a missing card")
+	}
+}
+
+func TestParkRefusesLiveWork(t *testing.T) {
+	repo := t.TempDir()
+	mkCard(t, repo, "impl", "task.md", "run/run.md")
+	mkCard(t, repo, "rev", "task.md", "run/review.md")
+	mkCard(t, repo, "fin", "task.md", "done.md")
+	for _, s := range []string{"impl", "rev", "fin"} {
+		if err := Park(repo, s, "", storeNow); err == nil {
+			t.Errorf("%s: parked", s)
+		}
+		if _, err := os.Stat(filepath.Join(Root(repo), s, "parked.md")); !os.IsNotExist(err) {
+			t.Errorf("%s: parked.md written: %v", s, err)
+		}
+	}
+}
+
+func TestUnpark(t *testing.T) {
+	repo := t.TempDir()
+	mkCard(t, repo, "alpha", "task.md")
+	writeFile(t, filepath.Join(Root(repo), "alpha", "parked.md"), "2026-11-01\n\n")
+
+	if err := Unpark(repo, "alpha"); err != nil {
+		t.Fatal(err)
+	}
+	if c, _ := Get(repo, "alpha"); c.Parked || c.ParkedOn != "" {
+		t.Fatalf("still parked: %+v", c)
+	}
+	// Unparking a card that is not parked is a no-op, like done on a done card.
+	if err := Unpark(repo, "alpha"); err != nil {
+		t.Fatal(err)
+	}
+	if err := Unpark(repo, "missing"); err == nil {
+		t.Fatal("expected error for a missing card")
+	}
+}
+
+// A parked.md whose first line is not a date still parks the card; it just
+// has no age to show.
+func TestParkedWithoutDate(t *testing.T) {
+	repo := t.TempDir()
+	mkCard(t, repo, "alpha", "task.md")
+	writeFile(t, filepath.Join(Root(repo), "alpha", "parked.md"), "someday\n")
+	if c, _ := Get(repo, "alpha"); !c.Parked || c.ParkedOn != "" {
+		t.Fatalf("got parked=%v on=%q", c.Parked, c.ParkedOn)
 	}
 }

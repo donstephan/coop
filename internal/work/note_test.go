@@ -78,3 +78,31 @@ func TestOneLine(t *testing.T) {
 		t.Fatalf("len %d %q", n, long)
 	}
 }
+
+func TestSessionNoteLeavesOutParked(t *testing.T) {
+	r := boardRepo(t, "alpha")
+	boardCard(t, r, "2026-12-01-a")
+	writeTask(t, r, "2026-12-01-a", "Open thing\n")
+	boardCard(t, r, "2026-12-01-b", "parked.md")
+	writeTask(t, r, "2026-12-01-b", "Shelved thing\n")
+	boardCard(t, r, "2026-12-01-c", "parked.md")
+	got := SessionNote(r)
+	if strings.Contains(got, "Shelved thing") || strings.Contains(got, "2026-12-01-c") {
+		t.Fatalf("parked card listed: %q", got)
+	}
+	if !strings.Contains(got, "— Open thing\n") {
+		t.Fatalf("open card missing: %q", got)
+	}
+	if !strings.HasSuffix(got, "\n+2 parked (coop work ls --all)") {
+		t.Fatalf("no parked tally: %q", got)
+	}
+}
+
+// Only parked cards: no open list, but the tally still says they exist.
+func TestSessionNoteOnlyParked(t *testing.T) {
+	r := boardRepo(t, "alpha")
+	boardCard(t, r, "2026-12-01-b", "parked.md")
+	if got, want := SessionNote(r), noteHead+"\n\n+1 parked (coop work ls --all)"; got != want {
+		t.Fatalf("got %q want %q", got, want)
+	}
+}

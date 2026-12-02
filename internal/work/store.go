@@ -194,6 +194,39 @@ func Done(repo string, slugs []string, reason string, now time.Time) error {
 	return nil
 }
 
+// Park writes parked.md (date, then reason) so the card leaves the counts
+// and the session note without leaving the board. A card already parked
+// keeps its first date. Implementing, review and done cards are refused:
+// a run holds its files, a reviewed card is waiting on a commit, and a done
+// card has nothing left to defer.
+func Park(repo, slug, reason string, now time.Time) error {
+	c, err := Get(repo, slug)
+	if err != nil {
+		return err
+	}
+	switch c.Stage {
+	case StageImplementing, StageReview, StageDone:
+		return fmt.Errorf("%s is %s; only cards not yet started can be parked", slug, c.Stage)
+	}
+	if c.Parked {
+		return nil
+	}
+	body := now.Format("2006-01-02") + "\n" + reason + "\n"
+	return os.WriteFile(filepath.Join(c.Dir, "parked.md"), []byte(body), 0o644)
+}
+
+// Unpark deletes parked.md; a card that is not parked is left as it is.
+func Unpark(repo, slug string) error {
+	c, err := Get(repo, slug)
+	if err != nil {
+		return err
+	}
+	if err := os.Remove(filepath.Join(c.Dir, "parked.md")); err != nil && !errors.Is(err, os.ErrNotExist) {
+		return err
+	}
+	return nil
+}
+
 // RunDir is the card's machine-local run directory, created self-ignoring.
 func RunDir(repo, slug string) (string, error) {
 	c, err := Get(repo, slug)
@@ -288,11 +321,13 @@ func Claims(repo string) ([]Claim, error) {
 }
 
 // Grants are the rule bodies hub.BashRule renders into the injected settings.
-// `done` is deliberately absent: closing a card is the human's call.
+// `done`, `rm` and `park` are deliberately absent: each hides a card, which
+// is the human's call. `unpark` only brings one back.
 func Grants() []string {
 	return []string{
 		"coop work add", "coop work ls", "coop work path",
 		"coop work run", "coop work claims", "coop work ledger",
+		"coop work unpark",
 	}
 }
 

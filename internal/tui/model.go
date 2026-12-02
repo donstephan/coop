@@ -107,7 +107,7 @@ type Model struct {
 	confirmDropRepo string // the repo that card lives in
 	confirmDropHeld int    // open ledger entries carrying it; > 0 = yes forces
 
-	confirmLaunch     string // waiting card slug armed for launch; "" = disarmed
+	confirmLaunch     string // waiting or parked card slug armed for launch; "" = disarmed
 	confirmLaunchRepo string // the repo that card lives in
 
 	focused  bool // nav pane holds terminal focus; drives the frame colour
@@ -142,6 +142,9 @@ type Model struct {
 	// when scanDue is set.
 	work   *WorkStore
 	boards []work.RepoBoard
+	// now is the clock a parked card's age is read against; a field so
+	// tests can pin it.
+	now func() time.Time
 	// paneRoots maps a pane path to its repo root, from the last scan.
 	paneRoots map[string]string
 	ticks     int
@@ -185,6 +188,7 @@ func New(tm hub.Tmux, allowed []string, hubSession, socket, selfPane string,
 		notify:      hub.NewNotifyTracker(tm),
 		transcripts: hub.DefaultTranscripts().Stats,
 		arbiterMode: hub.ArbiterModeOff,
+		now:         time.Now,
 		focused:     true, width: 80, height: 24}
 }
 
@@ -707,10 +711,15 @@ func (m Model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case workChangedMsg:
 		if msg.err != nil {
 			verb := "done: "
-			if msg.adding {
+			switch {
+			case msg.adding:
 				verb = "add: "
-			} else if msg.dropping {
+			case msg.dropping:
 				verb = "drop: "
+			case msg.parking:
+				verb = "park: "
+			case msg.unparking:
+				verb = "unpark: "
 			}
 			m.actionErr = verb + msg.err.Error()
 			return m, nil
@@ -1025,7 +1034,8 @@ func (m Model) handleKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		return m, m.workDropCmd(repo, slug, force)
 	}
 
-	// Armed launch of a waiting card: y launches it anyway, re-read from
+	// Armed launch of a waiting or parked card: y launches it anyway (a
+	// parked one is unparked on the way), re-read from
 	// the latest scan; anything else disarms and is swallowed.
 	if m.confirmLaunch != "" {
 		repo, slug := m.confirmLaunchRepo, m.confirmLaunch

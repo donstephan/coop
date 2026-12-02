@@ -28,6 +28,8 @@ type fakeWork struct {
 	err     error
 	removes []removeCall
 	held    int // open ledger entries an unforced Remove reports
+	parks   [][2]string
+	unparks [][2]string
 }
 
 type removeCall struct {
@@ -48,6 +50,14 @@ func (f *fakeWork) store() *WorkStore {
 		Done: func(repo, slug, reason string) error {
 			f.dones = append(f.dones, [2]string{repo, slug})
 			f.reasons = append(f.reasons, reason)
+			return f.err
+		},
+		Park: func(repo, slug string) error {
+			f.parks = append(f.parks, [2]string{repo, slug})
+			return f.err
+		},
+		Unpark: func(repo, slug string) error {
+			f.unparks = append(f.unparks, [2]string{repo, slug})
 			return f.err
 		},
 		Remove: func(repo, slug string, force bool) error {
@@ -1557,5 +1567,99 @@ func TestLaunchRepinsNav(t *testing.T) {
 	}
 	if m.repin {
 		t.Error("repin still set")
+	}
+}
+
+// Parked cards sit under one PARKED heading after every open card, whatever
+// their stage, and show their age where an open card shows its detail.
+func TestWorkViewParked(t *testing.T) {
+	boards := []work.RepoBoard{{Repo: "/home/user/sprocket-v2", Cards: []work.Card{
+		{Slug: "2026-12-01-footer-stale", Stage: work.StageInbox},
+		{Slug: "2026-10-22-sqlite-export", Stage: work.StagePlanned, Detail: "7 tasks",
+			Parked: true, ParkedOn: "2026-10-22"},
+		{Slug: "2026-11-29-theme-support", Stage: work.StageInbox, Parked: true, ParkedOn: "2026-11-29"},
+		{Slug: "2026-11-01-undated", Stage: work.StageInbox, Parked: true},
+	}}}
+	m := wideWork(boards, nil)
+	m.now = func() time.Time { return time.Date(2026, 12, 2, 9, 0, 0, 0, time.Local) }
+	v := m.viewWork()
+	inbox, parked := strings.Index(v, "INBOX"), strings.Index(v, "PARKED")
+	if inbox < 0 || parked < inbox || strings.Index(v, "sqlite-export") < parked {
+		t.Fatalf("parked section not last:\n%s", v)
+	}
+	if strings.Contains(v, "PLANNED") {
+		t.Errorf("a parked planned card drew a PLANNED heading:\n%s", v)
+	}
+	if l := lineWith(t, v, "sqlite-export"); !strings.Contains(l, "41d") || strings.Contains(l, "7 tasks") {
+		t.Errorf("parked row = %q, want 41d and not its Detail", l)
+	}
+	if l := lineWith(t, v, "theme-support"); !strings.Contains(l, " 3d") {
+		t.Errorf("parked row = %q, want 3d", l)
+	}
+	l := lineWith(t, v, "undated")
+	if rest := l[strings.Index(l, "undated")+len("undated"):]; strings.ContainsAny(rest, "0123456789") {
+		t.Errorf("undated row = %q, want no age", l)
+	}
+}
+
+func TestWorkParkToggle(t *testing.T) {
+	w := &fakeWork{}
+	m := boardCard(w)
+	m, cmd := press(t, m, "P")
+	m, cmd = driveCmd(t, m, cmd)
+	if len(w.parks) != 1 || w.parks[0] != [2]string{"/home/user/alpha", "2026-12-01-fix-login"} || len(w.unparks) != 0 {
+		t.Fatalf("parks=%v unparks=%v", w.parks, w.unparks)
+	}
+	if pm, ok := cmd().(pollMsg); !ok || !pm.scanned {
+		t.Errorf("follow-up poll not scanned")
+	}
+
+	m.boards[0].Cards[0].Parked = true
+	m, cmd = press(t, m, "P")
+	driveCmd(t, m, cmd)
+	if len(w.unparks) != 1 || w.unparks[0] != [2]string{"/home/user/alpha", "2026-12-01-fix-login"} {
+		t.Fatalf("unparks=%v", w.unparks)
+	}
+}
+
+func TestWorkParkError(t *testing.T) {
+	w := &fakeWork{err: errors.New("fix-login is review; only cards not yet started can be parked")}
+	m := boardCard(w)
+	m, cmd := press(t, m, "P")
+	m, _ = driveCmd(t, m, cmd)
+	if m.actionErr != "park: fix-login is review; only cards not yet started can be parked" {
+		t.Fatalf("actionErr = %q", m.actionErr)
+	}
+}
+
+// Launching a parked card asks first, and a yes unparks it on the way,
+// so a card being worked on is back in the counts.
+func TestLaunchParkedConfirms(t *testing.T) {
+	f := &fakeTmux{}
+	c := launchCardOf(work.StageInbox)
+	c.Parked = true
+	m := launchModel(f, c, nil)
+	w := &fakeWork{}
+	m.work = w.store()
+
+	m, cmd := press(t, m, "enter")
+	if foot := m.viewFooter(); cmd != nil || !strings.Contains(foot, "fix-login is parked — unpark and launch?") {
+		t.Fatalf("cmd=%v footer=%q", cmd != nil, foot)
+	}
+	m, cmd = press(t, m, "n")
+	if cmd != nil || len(w.unparks) != 0 || len(f.created) != 0 {
+		t.Fatalf("n: cmd=%v unparks=%v created=%v", cmd != nil, w.unparks, f.created)
+	}
+
+	m, _ = press(t, m, "enter")
+	_, cmd = press(t, m, "y")
+	if cmd == nil {
+		t.Fatal("y returned no command")
+	}
+	if _, ok := cmd().(createdMsg); !ok {
+		t.Fatal("y's command did not create a session")
+	}
+	if len(w.unparks) != 1 || w.unparks[0] != [2]string{launchRepo, launchSlug} || len(f.created) != 1 {
+		t.Fatalf("unparks=%v created=%v", w.unparks, f.created)
 	}
 }

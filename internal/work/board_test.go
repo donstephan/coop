@@ -180,3 +180,21 @@ func TestShortSlug(t *testing.T) {
 		}
 	}
 }
+
+// A parked card stays on the board but after every unparked one, keeps its
+// stage order among the parked, and is counted nowhere.
+func TestBoardsParkedLastAndUncounted(t *testing.T) {
+	r := boardRepo(t, "sprocket-v2")
+	boardCard(t, r, "a-inbox")
+	boardCard(t, r, "b-parked-plan", "spec.md", "plan.md", "parked.md")
+	boardCard(t, r, "c-parked-inbox", "parked.md")
+	boardCard(t, r, "d-specced", "spec.md")
+	b := Boards([]string{r})[0]
+	want := []string{"d-specced", "a-inbox", "b-parked-plan", "c-parked-inbox"}
+	if got := slugsOf(b.Cards); !reflect.DeepEqual(got, want) {
+		t.Fatalf("got %v want %v", got, want)
+	}
+	if want := (Counts{Planned: 1, Inbox: 1}); b.Counts != want {
+		t.Fatalf("counts %+v want %+v", b.Counts, want)
+	}
+}

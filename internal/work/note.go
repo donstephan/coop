@@ -21,9 +21,18 @@ func SessionNote(repo string) string {
 		`Follow-ups for this repo are captured with: coop work add "<what and why>" [--after <slug>]`,
 		"Open work in this repo is listed with: coop work ls",
 	}
+	// Parked cards are a decided "not now": a tally says they exist, and
+	// their titles stay out of every session's context.
 	var cards []Card
+	parked := 0
 	if bs := Boards([]string{repo}); len(bs) > 0 {
-		cards = bs[0].Cards
+		for _, c := range bs[0].Cards {
+			if c.Parked {
+				parked++
+				continue
+			}
+			cards = append(cards, c)
+		}
 	}
 	if len(cards) > 0 {
 		lines = append(lines, "", "Open work in this repo:")
@@ -38,6 +47,12 @@ func SessionNote(repo string) string {
 			}
 			lines = append(lines, line)
 		}
+	}
+	if parked > 0 {
+		if len(cards) == 0 {
+			lines = append(lines, "")
+		}
+		lines = append(lines, fmt.Sprintf("+%d parked (coop work ls --all)", parked))
 	}
 	return strings.Join(lines, "\n")
 }

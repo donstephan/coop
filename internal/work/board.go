@@ -9,8 +9,8 @@ import (
 	"strings"
 )
 
-// Counts tallies a repo's open, non-waiting cards. Specced counts as planned;
-// a waiting card is counted nowhere.
+// Counts tallies a repo's open cards that are neither waiting nor parked.
+// Specced counts as planned; a waiting or parked card is counted nowhere.
 type Counts struct{ Review, Implementing, Planned, Inbox int }
 
 // RepoBoard is one repo's open cards in board order.
@@ -54,11 +54,16 @@ func Boards(repos []string) []RepoBoard {
 				}
 			}
 		}
+		// Parked cards go last, still in stage order among themselves.
 		sort.SliceStable(b.Cards, func(i, j int) bool {
-			return stageRank(b.Cards[i].Stage) < stageRank(b.Cards[j].Stage)
+			ci, cj := b.Cards[i], b.Cards[j]
+			if ci.Parked != cj.Parked {
+				return !ci.Parked
+			}
+			return stageRank(ci.Stage) < stageRank(cj.Stage)
 		})
 		for _, c := range b.Cards {
-			if c.Waiting {
+			if c.Waiting || c.Parked {
 				continue
 			}
 			switch c.Stage {

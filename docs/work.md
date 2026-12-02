@@ -22,6 +22,7 @@ layout.
     spec.md                the design (a project has one; a small change doesn't)
     plan.md                the implementation plan
     done.md                date, then the commit subject or a dismissal reason
+    parked.md              date, then why it was put off
     run/                   self-ignoring: run.md progress.md base/ review.md
   ledger/                  self-ignoring: open.md closed.md COMMIT_MSG
 ```
@@ -30,13 +31,14 @@ A slug is the date plus up to five words of the topic:
 `2026-12-01-footer-goes-stale-old`. A second card with the same topic on the
 same day gets `-2`, a third `-3` — capturing never fails on a collision.
 
-**Committed:** `task.md`, `spec.md`, `plan.md`, `done.md`. **Ignored:** each
+**Committed:** `task.md`, `spec.md`, `plan.md`, `done.md`, `parked.md`. **Ignored:** each
 card's `run/` and the whole `ledger/`, by a `.gitignore` containing `*` that
 `coop work` drops into each directory when it creates it (a `.gitignore` you
 have edited is left alone). The split follows what each file means in another
 checkout. "Implementing" and "needs review" describe *this* working tree and
 are false in any other, so they stay here. "Done" has to travel, or a second
-checkout shows finished work as still planned.
+checkout shows finished work as still planned; so does "parked", a decision
+about the work rather than about this tree.
 
 `.coop/` is also the toolbox overlay's docker build context, so coop appends
 `work/` and `ledger/` to `.coop/.dockerignore` — line by line, keeping
@@ -77,6 +79,25 @@ was meant to follow. A done card is never waiting.
 If the card it waits on is later deleted, it reads as **not** waiting. A
 predecessor that vanished must not hide a card forever.
 
+### Parked
+
+A parked card is one you have looked at and decided **not now** — not
+untriaged, like inbox, and not gone, like `rm`. `coop work park` writes
+`parked.md` (the date, then the reason) and `coop work unpark` deletes it.
+Parking sits beside the stage rather than replacing it, so a planned card you
+put off is still planned when you pick it back up. Only cards not yet started
+can be parked: an implementing card holds its run's files, a card in review is
+waiting on your commit, and a done card has nothing left to defer.
+
+A parked card stays on the board, under its own heading at the bottom, with
+how long it has been parked — that is what keeps a backlog from becoming a
+graveyard. It is left out of every count, out of `coop work ls` unless
+`--all`, and out of the session-start note, which says only how many there
+are. The age comes from the date inside `parked.md`, not the file's mtime,
+which git does not keep. Parked wins over waiting: a card that is both shows
+as parked. A card waiting on a parked card stays waiting, since the parked
+one is not done.
+
 `--from <slug>` is the other header: where the card came from (a follow-up
 filed during a brainstorm, a review finding left over from a run). It changes
 nothing about the stage; `coop work ls` shows it.
@@ -95,9 +116,11 @@ checkout). Outside any repo it says so and creates nothing.
 | Command | What it does |
 |---|---|
 | `coop work add "<text>" [--after S] [--from S] [--slug T]` | Create a card with `text` as its `task.md`; prints the slug. `--slug` is a topic to build the slug from (`gh shim` → `<today>-gh-shim`), for when the text is too long to make a good one; one already dated (`2026-11-28-gh-shim`) is used as given, with the usual `-2` suffix on a collision. A `--slug` that is empty, contains `/`, `\` or `..`, or starts with `.` is an error and nothing is written. |
-| `coop work ls [--json] [--all]` | The board: review, implementing, planned, specced, inbox (waiting cards last), each sorted by slug. Done cards only with `--all`. |
+| `coop work ls [--json] [--all]` | The board: review, implementing, planned, specced, inbox (waiting cards last), each sorted by slug. Parked and done cards only with `--all`, parked ones after the rest and ending `[parked since <date>]`, done ones last. |
 | `coop work path <slug>` | Print the card's directory, nothing else. |
 | `coop work done <slug>... [--reason R]` | Write `done.md` for every slug. All are checked first, so one typo leaves none closed; an already-done card is left as it is. |
+| `coop work park <slug> [--reason R]` | Write `parked.md`. Refused for an implementing, review or done card; an already-parked card keeps its first date. |
+| `coop work unpark <slug>` | Delete `parked.md`; a card that is not parked is left as it is. |
 | `coop work rm <slug> [--force]` | Delete the card's directory and print `unblocked: <slug>` for each card that was waiting on it. Refused while its `run/run.md` exists, even with `--force` — delete that file to abandon the run first. Refused while open ledger entries carry the card, unless `--force`; those entries are left as they are, and a later close drops the slug it can no longer mark done. A committed card still needs a `git rm` (or the deletion staged) to leave other checkouts. |
 | `coop work run <slug>` | Create the card's self-ignoring `run/` if needed; print it. |
 | `coop work claims` | Every card whose `run/run.md` exists with a `## Manifest` section, whatever its stage: its slug, the date (the file's modification time), and the paths listed under that heading. |
@@ -235,7 +258,7 @@ skill that waits on git, and git is yours.
 
 ## Permissions
 
-Every `coop work` verb **except `done` and `rm`** is pre-granted — one
+Every `coop work` verb **except `done`, `rm` and `park`** is pre-granted — one
 `Bash(coop work <verb> *)` rule each — in the settings file coop injects into
 the sessions it launches, so capturing a card never stops a session to ask.
 The verbs that are run with no arguments at all — `ls`, `claims` and
@@ -250,7 +273,9 @@ nothing is written into your repo.
 **`done` prompts, on purpose.** It hides a card and unblocks whatever waits on
 it, and it is called at a ledger close, where you are present anyway. `rm`
 prompts for the same reason and more: what it deletes is gone unless it was
-committed.
+committed. `park` prompts because it too takes a card out of every session's
+view — a session that found a card inconvenient must not be able to shelve it
+unasked. `unpark` only brings one back, so it is granted.
 
 The skills run each `coop work` call as its own plain command — never inside
 `$(…)` and never chained with `&&` — because a rule names a command as
@@ -272,7 +297,8 @@ with a short note: follow-ups for this repo are captured with
 `coop work add "<what and why>" [--after <slug>]` and listed with
 `coop work ls`, then one line per open card — `stage  slug — title`, in board
 order (review, implementing, planned, specced, inbox), a waiting card marked
-with what it waits on. It lists at most 15 cards and ends `…and N more`;
+with what it waits on. Parked cards are left out and tallied in a last line,
+`+N parked (coop work ls --all)`. It lists at most 15 cards and ends `…and N more`;
 titles are flattened to one line and cut at 120 characters. The repo is the
 git root of the session's working directory; outside any repo there is no
 note. It is sent on **every** `SessionStart` source, `compact` included — the
@@ -301,6 +327,8 @@ cut in the middle, so `enclave-admin` and `enclave-api` stay told apart.
                                 INBOX
                                   footer-stale-old
                                   revisit-gh-shim      ⏳ toolbox-v2
+                                PARKED
+                                  sqlite-export              41d
 ```
 
 - In the repo column, `●` means a session is live in that repo, and `·` is
@@ -308,17 +336,19 @@ cut in the middle, so `enclave-admin` and `enclave-api` stay told apart.
   and inbox counts. Repos with a card in review sort first, then by how much
   is open.
 - On the board, cards sit under REVIEW, IMPLEMENTING, PLANNED, SPECCED and
-  INBOX (an empty heading is left out), shown by slug without its date.
+  INBOX, then every parked card under PARKED whatever its stage (an empty
+  heading is left out), shown by slug without its date.
   `●` means a live session was launched on that card.
-- The right-hand text is `⏳ <card>` when the card is waiting — it beats
-  everything, so a blocked card never looks free — else the detail (`4/9`
+- The right-hand text is the age (`41d`) when the card is parked, `⏳ <card>`
+  when it is waiting — either beats the detail, so a blocked card never
+  looks free — else the detail (`4/9`
   checkboxes from `run/progress.md` while implementing, `7 tasks` from the
   plan's `### Task` headings when planned). Where a card came from is not on
   the row — it is in the card's `task.md`, which the preview shows — so the
   slug gets the room.
-- **Waiting cards are listed but not counted.** The numbers in the repo
+- **Waiting and parked cards are listed but not counted.** The numbers in the repo
   column and in the sessions header (`5 sessions · 2 review · 3 inbox`) mean
-  "things you could pick up now"; a blocked card is not one.
+  "things you could pick up now"; a blocked or parked card is not one.
 - **The session list carries the same counts per repo**, right-aligned on
   each repo heading (`dataset-v2 … 3 inbox`), zero counts left out. A
   heading is matched to its repo through the session's directory, so a
@@ -331,7 +361,7 @@ cut in the middle, so `enclave-admin` and `enclave-api` stay told apart.
   line breaks inside a list item are kept as written.
 
 The board is read from the store, not kept: it is rescanned every fifth poll
-tick and immediately on opening and after an add, a done or a drop.
+tick and immediately on opening and after an add, a done, a drop or a park.
 
 | Focus | Key | Action |
 |---|---|---|
@@ -341,6 +371,7 @@ tick and immediately on opening and after an add, a done or a drop.
 | board | `←` `h` `esc` | back to repos |
 | board | `enter` | launch or jump (below) |
 | board | `D` | confirm, then mark the card done (`dismissed in coop`) |
+| board | `P` | park the card, or unpark a parked one — no confirm, since the same key undoes it (`parked in coop`) |
 | board | `X` | confirm, then `coop work rm` the card; if open ledger entries carry it, a second confirm names them and its yes is `--force`. An implementing card is refused without asking. |
 | either | `+` | prompt for text, `coop work add` in the selected repo |
 | either | `w`, or `esc` from repos | back to sessions |
@@ -354,6 +385,7 @@ Clicking selects a row in either column.
 | Card | What happens |
 |---|---|
 | has a live session | jump to that session; never a second one |
+| parked | asks `<card> is parked — unpark and launch?`; `y` unparks it and goes on, anything else cancels |
 | waiting | asks `<card> waits on <other> — launch anyway?`; `y` goes on, anything else cancels |
 | inbox | new session running `/coop:brainstorm <slug>` |
 | specced | new session running `/coop:plan <slug>` |

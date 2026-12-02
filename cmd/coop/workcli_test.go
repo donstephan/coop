@@ -302,3 +302,55 @@ func TestWorkCLILedgerUsage(t *testing.T) {
 		}
 	}
 }
+
+func TestWorkCLIParkAndUnpark(t *testing.T) {
+	repo := newWorkRepo(t)
+	first := strings.TrimSpace(mustWork(t, repo, "add", "Sqlite export"))
+	second := strings.TrimSpace(mustWork(t, repo, "add", "Footer stale"))
+
+	if got := mustWork(t, repo, "park", first, "--reason", "after the release"); got != "" {
+		t.Fatalf("park stdout = %q", got)
+	}
+	ls := mustWork(t, repo, "ls")
+	if strings.Contains(ls, "Sqlite export") || !strings.Contains(ls, "Footer stale") {
+		t.Fatalf("ls should hide only the parked card:\n%s", ls)
+	}
+	mustWork(t, repo, "done", second)
+	all := mustWork(t, repo, "ls", "--all")
+	want := "inbox         " + first + "  Sqlite export  [parked since 2026-12-01]\n" +
+		"done          " + second + "  Footer stale\n"
+	if all != want {
+		t.Fatalf("ls --all:\n%s\nwant:\n%s", all, want)
+	}
+
+	if got := mustWork(t, repo, "unpark", first); got != "" {
+		t.Fatalf("unpark stdout = %q", got)
+	}
+	if ls := mustWork(t, repo, "ls"); !strings.Contains(ls, "Sqlite export") {
+		t.Fatalf("unparked card not listed:\n%s", ls)
+	}
+
+	if code, _, errs := runWork(t, repo, "park", "2026-12-01-nope"); code != 1 || !strings.Contains(errs, "coop work:") {
+		t.Fatalf("park missing: exit %d, %q", code, errs)
+	}
+	for _, args := range [][]string{{"park"}, {"unpark"}, {"park", "a", "b"}, {"unpark", first, "--reason", "x"}} {
+		if code, _, _ := runWork(t, repo, args...); code != 2 {
+			t.Errorf("%v: exit %d, want usage", args, code)
+		}
+	}
+}
+
+// Parked sorts after every open card and before done ones.
+func TestWorkCLILsParkedOrder(t *testing.T) {
+	repo := newWorkRepo(t)
+	a := strings.TrimSpace(mustWork(t, repo, "add", "alpha"))
+	b := strings.TrimSpace(mustWork(t, repo, "add", "beta"))
+	c := strings.TrimSpace(mustWork(t, repo, "add", "gamma"))
+	mustWork(t, repo, "park", a)
+	mustWork(t, repo, "done", c)
+	all := mustWork(t, repo, "ls", "--all")
+	ia, ib, ic := strings.Index(all, a), strings.Index(all, b), strings.Index(all, c)
+	if !(ib < ia && ia < ic) {
+		t.Fatalf("order wrong:\n%s", all)
+	}
+}
