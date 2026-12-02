@@ -1,6 +1,7 @@
 package work
 
 import (
+	"errors"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -172,6 +173,84 @@ func TestDone(t *testing.T) {
 	}
 	if got := readFile(t, filepath.Join(Root(repo), "alpha", "done.md")); got != "2026-12-01\nadded work store\n" {
 		t.Fatalf("done.md rewritten: %q", got)
+	}
+}
+
+func TestRemove(t *testing.T) {
+	repo := t.TempDir()
+	mkCard(t, repo, "alpha", "task.md", "spec.md")
+	mkCard(t, repo, "beta")
+	writeFile(t, filepath.Join(Root(repo), "beta", "task.md"), "after: alpha\n\nBeta\n")
+	mkCard(t, repo, "gamma", "done.md")
+	writeFile(t, filepath.Join(Root(repo), "gamma", "task.md"), "after: alpha\n\nGamma\n")
+
+	woke, err := Remove(repo, "alpha", false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(filepath.Join(Root(repo), "alpha")); !os.IsNotExist(err) {
+		t.Fatalf("alpha still on disk: %v", err)
+	}
+	// gamma is done, so removing alpha changes nothing for it.
+	if !reflect.DeepEqual(woke, []string{"beta"}) {
+		t.Fatalf("woke = %v", woke)
+	}
+	if c, _ := Get(repo, "beta"); c.Waiting {
+		t.Fatal("beta still waiting on a removed card")
+	}
+	if _, err := Remove(repo, "alpha", false); err == nil {
+		t.Fatal("expected error for a missing card")
+	}
+	if _, err := Remove(repo, "../beta", true); err == nil {
+		t.Fatal("expected error for an invalid slug")
+	}
+}
+
+func TestRemoveRefusesLiveRun(t *testing.T) {
+	repo := t.TempDir()
+	// done.md beside a live run.md: the stage reads done, the run still holds.
+	mkCard(t, repo, "alpha", "task.md", "done.md", "run/run.md")
+	for _, force := range []bool{false, true} {
+		if _, err := Remove(repo, "alpha", force); !errors.Is(err, ErrRunning) {
+			t.Fatalf("force=%v: err = %v", force, err)
+		}
+	}
+	if _, err := os.Stat(filepath.Join(Root(repo), "alpha", "task.md")); err != nil {
+		t.Fatalf("card touched: %v", err)
+	}
+}
+
+func TestRemoveLedgerHeld(t *testing.T) {
+	repo := t.TempDir()
+	mkCard(t, repo, "alpha", "task.md")
+	for range 2 {
+		if _, err := LedgerAdd(repo, []string{"a.go"}, "did a", "alpha", storeNow); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := LedgerAdd(repo, []string{"b.go"}, "did b", "", storeNow); err != nil {
+		t.Fatal(err)
+	}
+
+	_, err := Remove(repo, "alpha", false)
+	var held *HeldError
+	if !errors.As(err, &held) || held.Entries != 2 {
+		t.Fatalf("err = %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(Root(repo), "alpha")); err != nil {
+		t.Fatalf("card removed without force: %v", err)
+	}
+
+	if _, err := Remove(repo, "alpha", true); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(filepath.Join(Root(repo), "alpha")); !os.IsNotExist(err) {
+		t.Fatalf("alpha still on disk: %v", err)
+	}
+	// The entries stay: they record work that happened, and close handles
+	// a slug with no card.
+	if lines, _ := LedgerList(repo); len(lines) != 3 {
+		t.Fatalf("ledger = %v", lines)
 	}
 }
 

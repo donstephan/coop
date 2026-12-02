@@ -128,6 +128,27 @@ func TestWorkCLIDoneHidesAndUnblocks(t *testing.T) {
 	}
 }
 
+func TestWorkCLIRm(t *testing.T) {
+	repo := newWorkRepo(t)
+	first := strings.TrimSpace(mustWork(t, repo, "add", "Footer stale"))
+	second := strings.TrimSpace(mustWork(t, repo, "add", "--after", first, "revisit gh shim"))
+	mustWork(t, repo, "ledger", "add", "--files", "a.go", "--slug", first, "did a")
+
+	code, out, errOut := runWork(t, repo, "rm", first)
+	if code != 1 || out != "" || !strings.Contains(errOut, "--force") {
+		t.Fatalf("held rm: code=%d out=%q err=%q", code, out, errOut)
+	}
+	if got := mustWork(t, repo, "rm", "--force", first); got != "unblocked: "+second+"\n" {
+		t.Fatalf("rm stdout = %q", got)
+	}
+	if ls := mustWork(t, repo, "ls"); strings.Contains(ls, "Footer stale") {
+		t.Fatalf("removed card still listed:\n%s", ls)
+	}
+	if code, _, _ := runWork(t, repo, "rm"); code != 2 {
+		t.Fatalf("bare rm: code=%d", code)
+	}
+}
+
 func TestWorkCLIPaths(t *testing.T) {
 	repo := newWorkRepo(t)
 	slug := strings.TrimSpace(mustWork(t, repo, "add", "Footer stale"))

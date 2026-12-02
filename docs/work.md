@@ -98,6 +98,7 @@ checkout). Outside any repo it says so and creates nothing.
 | `coop work ls [--json] [--all]` | The board: review, implementing, planned, specced, inbox (waiting cards last), each sorted by slug. Done cards only with `--all`. |
 | `coop work path <slug>` | Print the card's directory, nothing else. |
 | `coop work done <slug>... [--reason R]` | Write `done.md` for every slug. All are checked first, so one typo leaves none closed; an already-done card is left as it is. |
+| `coop work rm <slug> [--force]` | Delete the card's directory and print `unblocked: <slug>` for each card that was waiting on it. Refused while its `run/run.md` exists, even with `--force` — delete that file to abandon the run first. Refused while open ledger entries carry the card, unless `--force`; those entries are left as they are, and a later close drops the slug it can no longer mark done. A committed card still needs a `git rm` (or the deletion staged) to leave other checkouts. |
 | `coop work run <slug>` | Create the card's self-ignoring `run/` if needed; print it. |
 | `coop work claims` | Every card whose `run/run.md` exists with a `## Manifest` section, whatever its stage: its slug, the date (the file's modification time), and the paths listed under that heading. |
 | `coop work ledger` | Create the self-ignoring `.coop/ledger/` if needed; print it. |
@@ -234,7 +235,7 @@ skill that waits on git, and git is yours.
 
 ## Permissions
 
-Every `coop work` verb **except `done`** is pre-granted — one
+Every `coop work` verb **except `done` and `rm`** is pre-granted — one
 `Bash(coop work <verb> *)` rule each — in the settings file coop injects into
 the sessions it launches, so capturing a card never stops a session to ask.
 The verbs that are run with no arguments at all — `ls`, `claims` and
@@ -247,7 +248,9 @@ them, so every session coop launches has them. As with the toolbox grants,
 nothing is written into your repo.
 
 **`done` prompts, on purpose.** It hides a card and unblocks whatever waits on
-it, and it is called at a ledger close, where you are present anyway.
+it, and it is called at a ledger close, where you are present anyway. `rm`
+prompts for the same reason and more: what it deletes is gone unless it was
+committed.
 
 The skills run each `coop work` call as its own plain command — never inside
 `$(…)` and never chained with `&&` — because a rule names a command as
@@ -282,9 +285,11 @@ disk. Sessions you start outside coop do not get it.
 `w` in the hub opens the work board; `w` again returns to the sessions. It has
 two columns: every repo on the left, the selected repo's cards on the right.
 The repos are those in `config.json` plus the repo of every live session. The
-nav widens to 72 columns for it; in a terminal too narrow to leave the preview
-40 columns, it keeps its usual width and shows one column at a time, `→`
-swapping to the board and `←` back.
+nav widens for it — two fifths of the window, at least 72 columns and at most
+110, chosen when `w` is pressed; in a terminal too narrow to leave the preview
+40 columns beside 72, it keeps its usual width and shows one column at a time,
+`→` swapping to the board and `←` back. A repo name too long for its column is
+cut in the middle, so `enclave-admin` and `enclave-api` stay told apart.
 
 ```
  repo          rv im pl in      REVIEW
@@ -294,7 +299,7 @@ swapping to the board and `←` back.
                                 PLANNED
                                   arbiter-channels          7 tasks
                                 INBOX
-                                  footer-stale-old     from arbiter
+                                  footer-stale-old
                                   revisit-gh-shim      ⏳ toolbox-v2
 ```
 
@@ -308,11 +313,17 @@ swapping to the board and `←` back.
 - The right-hand text is `⏳ <card>` when the card is waiting — it beats
   everything, so a blocked card never looks free — else the detail (`4/9`
   checkboxes from `run/progress.md` while implementing, `7 tasks` from the
-  plan's `### Task` headings when planned), else `from <card>` for a card
-  filed from another.
+  plan's `### Task` headings when planned). Where a card came from is not on
+  the row — it is in the card's `task.md`, which the preview shows — so the
+  slug gets the room.
 - **Waiting cards are listed but not counted.** The numbers in the repo
   column and in the sessions header (`5 sessions · 2 review · 3 inbox`) mean
   "things you could pick up now"; a blocked card is not one.
+- **The session list carries the same counts per repo**, right-aligned on
+  each repo heading (`dataset-v2 … 3 inbox`), zero counts left out. A
+  heading is matched to its repo through the session's directory, so a
+  session started in a subdirectory still shows its repo's counts; they
+  appear after the first scan, a few seconds after coop starts.
 - The preview on the right shows the card: its session if one is live, else the
   first of `run/review.md` (review only), `plan.md`, `spec.md`, `task.md`,
   rendered as markdown by `coop view` and paged with `less`. Rendering needs
@@ -320,7 +331,7 @@ swapping to the board and `←` back.
   line breaks inside a list item are kept as written.
 
 The board is read from the store, not kept: it is rescanned every fifth poll
-tick and immediately on opening and after an add or a done.
+tick and immediately on opening and after an add, a done or a drop.
 
 | Focus | Key | Action |
 |---|---|---|
@@ -330,6 +341,7 @@ tick and immediately on opening and after an add or a done.
 | board | `←` `h` `esc` | back to repos |
 | board | `enter` | launch or jump (below) |
 | board | `D` | confirm, then mark the card done (`dismissed in coop`) |
+| board | `X` | confirm, then `coop work rm` the card; if open ledger entries carry it, a second confirm names them and its yes is `--force`. An implementing card is refused without asking. |
 | either | `+` | prompt for text, `coop work add` in the selected repo |
 | either | `w`, or `esc` from repos | back to sessions |
 

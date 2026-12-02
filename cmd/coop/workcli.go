@@ -19,7 +19,7 @@ func isWorkCmd(args []string) bool {
 }
 
 func workUsage(w io.Writer) {
-	fmt.Fprintln(w, "usage: coop work <add|ls|path|done|run|claims|ledger> [args]")
+	fmt.Fprintln(w, "usage: coop work <add|ls|path|done|rm|run|claims|ledger> [args]")
 	fmt.Fprintln(w, "       coop work ledger <add --files a,b [--slug s] summary|ls|close --subject s n...>")
 }
 
@@ -31,6 +31,7 @@ var workFlags = map[string]map[string]bool{
 	"ls":     {"json": false, "all": false},
 	"path":   {},
 	"done":   {"reason": true},
+	"rm":     {"force": false},
 	"run":    {},
 	"claims": {},
 	"ledger": {},
@@ -95,7 +96,7 @@ func runWorkCLI(args []string, cwd string, now func() time.Time, stdout, stderr 
 		return 2
 	}
 	switch verb {
-	case "add", "path", "run":
+	case "add", "path", "rm", "run":
 		ok = len(pos) == 1
 	case "done":
 		ok = len(pos) >= 1
@@ -155,6 +156,14 @@ func runWorkCLI(args []string, cwd string, now func() time.Time, stdout, stderr 
 	case "done":
 		if err := work.Done(repo, pos, flags["reason"], now()); err != nil {
 			return fail(err)
+		}
+	case "rm":
+		woke, err := work.Remove(repo, pos[0], flags["force"] != "")
+		if err != nil {
+			return fail(err)
+		}
+		for _, s := range woke {
+			fmt.Fprintf(stdout, "unblocked: %s\n", s)
 		}
 	case "run":
 		dir, err := work.RunDir(repo, pos[0])

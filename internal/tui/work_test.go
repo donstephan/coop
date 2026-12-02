@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
@@ -25,6 +26,13 @@ type fakeWork struct {
 	dones   [][2]string
 	reasons []string
 	err     error
+	removes []removeCall
+	held    int // open ledger entries an unforced Remove reports
+}
+
+type removeCall struct {
+	repo, slug string
+	force      bool
 }
 
 func (f *fakeWork) store() *WorkStore {
@@ -40,6 +48,13 @@ func (f *fakeWork) store() *WorkStore {
 		Done: func(repo, slug, reason string) error {
 			f.dones = append(f.dones, [2]string{repo, slug})
 			f.reasons = append(f.reasons, reason)
+			return f.err
+		},
+		Remove: func(repo, slug string, force bool) error {
+			f.removes = append(f.removes, removeCall{repo, slug, force})
+			if f.held > 0 && !force {
+				return &work.HeldError{Slug: slug, Entries: f.held}
+			}
 			return f.err
 		},
 	}
@@ -162,10 +177,63 @@ func TestWorkReposDedupesConfigAndPanes(t *testing.T) {
 	}
 	// A configured subdirectory resolves to its repo; a configured path
 	// in no repo keeps its cleaned self.
-	got := workRepos([]string{sub, r2 + "/", missing + "/", r1}, panes)
+	got, roots := workRepos([]string{sub, r2 + "/", missing + "/", r1}, panes)
 	want := []string{r1, r2, missing, r3}
 	if !slices.Equal(got, want) {
 		t.Errorf("workRepos = %v, want %v", got, want)
+	}
+	// Only pane paths inside a repo map anywhere.
+	wantRoots := map[string]string{sub: r1, r3: r3}
+	if !reflect.DeepEqual(roots, wantRoots) {
+		t.Errorf("roots = %v, want %v", roots, wantRoots)
+	}
+}
+
+// Each repo heading in the session list carries that repo's review and
+// inbox counts, right-aligned; a heading is matched to its board through
+// the pane's repo root, not its directory's name.
+func TestNavHeadingShowsRepoCounts(t *testing.T) {
+	root := t.TempDir()
+	alpha, beta, gamma := filepath.Join(root, "alpha"), filepath.Join(root, "beta"), filepath.Join(root, "gamma")
+	for _, r := range []string{alpha, beta, gamma} {
+		if err := os.MkdirAll(filepath.Join(r, ".git"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	sub := filepath.Join(beta, "internal")
+	if err := os.MkdirAll(sub, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	f := &fakeTmux{panes: []hub.Pane{
+		{Session: "a", ID: "%1", Title: "one", Cmd: "claude", Path: alpha},
+		{Session: "b", ID: "%2", Title: "two", Cmd: "claude", Path: sub},
+		{Session: "c", ID: "%3", Title: "three", Cmd: "claude", Path: gamma},
+	}}
+	w := &fakeWork{boards: []work.RepoBoard{
+		{Repo: alpha, Counts: work.Counts{Review: 1, Inbox: 3, Planned: 2}},
+		{Repo: beta, Counts: work.Counts{Inbox: 2}},
+		{Repo: gamma, Counts: work.Counts{Implementing: 1}},
+	}}
+	m := New(f, []string{"claude", "node"}, "roost", "cc", "", "claude", nil, nil, nil, 0).
+		WithWork(w.store())
+	m = drive(t, m, m.poll())
+	m.width = navWidth
+
+	headings := map[string]string{}
+	for _, l := range strings.Split(m.viewNav(), "\n") {
+		if name, _, _ := strings.Cut(strings.TrimSpace(l), " "); name == "alpha" || name == "internal" || name == "gamma" {
+			headings[name] = l
+		}
+	}
+	for name, want := range map[string]string{"alpha": "1 review · 3 inbox", "internal": "2 inbox"} {
+		l := headings[name]
+		if !strings.HasSuffix(l, want) || lipgloss.Width(l) != navWidth-4 {
+			t.Errorf("%s heading = %q (width %d), want it to end %q at %d",
+				name, l, lipgloss.Width(l), want, navWidth-4)
+		}
+	}
+	if l := headings["gamma"]; l != "gamma" {
+		t.Errorf("gamma heading = %q, want it bare", l)
 	}
 }
 
@@ -605,8 +673,8 @@ func TestWorkViewRows(t *testing.T) {
 	if l := lineWith(t, v, "revisit-shim"); !strings.Contains(l, "⏳") || strings.Contains(l, "secret") {
 		t.Errorf("waiting row = %q, want ⏳ and not its Detail", l)
 	}
-	if l := lineWith(t, v, "footer-stale"); !strings.Contains(l, "from arbiter") {
-		t.Errorf("from row = %q, want from arbiter", l)
+	if l := lineWith(t, v, "footer-stale"); strings.Contains(l, "from") || strings.Contains(l, "arbiter") {
+		t.Errorf("from row = %q, want no lineage drawn", l)
 	}
 	if strings.Contains(v, "2026-") {
 		t.Errorf("a dated slug prefix is drawn:\n%s", v)
@@ -631,6 +699,82 @@ func TestWorkViewRepoCounts(t *testing.T) {
 	}
 	if l := lineWith(t, v, "beta  "); !strings.Contains(l, "●") {
 		t.Errorf("beta row = %q, want a live mark", l)
+	}
+}
+
+func TestWorkNavWidthFollowsWindow(t *testing.T) {
+	for _, tc := range []struct{ cols, want int }{
+		{129, workNavWidth}, // 2/5 is under the floor
+		{240, 96},
+		{400, workNavMax},
+	} {
+		m := workModel(&fakeTmux{}, &fakeWork{})
+		next, _ := m.Update(workOpenMsg{cols: tc.cols})
+		if got := next.(Model).navCols(); got != tc.want {
+			t.Errorf("window %d: navCols = %d, want %d", tc.cols, got, tc.want)
+		}
+	}
+}
+
+func TestWorkViewWideFillsWidth(t *testing.T) {
+	boards := []work.RepoBoard{{Repo: "/home/user/sprocket-admin-console", Cards: []work.Card{
+		{Slug: "2026-12-01-run-the-first-real-subject-pass", Stage: work.StageImplementing, Detail: "7/8"},
+		{Slug: "2026-12-01-write-the-subject-pass-record", Stage: work.StageInbox},
+	}}}
+	m := wideWork(boards, nil)
+	m.width = workNavMax
+	v := m.viewWork()
+	for _, want := range []string{"sprocket-admin-console", "run-the-first-real-subject-pass",
+		"write-the-subject-pass-record"} {
+		if !strings.Contains(v, want) {
+			t.Errorf("view cuts %q:\n%s", want, v)
+		}
+	}
+	if l := lineWith(t, v, "run-the-first"); !strings.HasSuffix(strings.TrimRight(l, " │"), "7/8") {
+		t.Errorf("detail not right-aligned: %q", l)
+	}
+	for i, l := range strings.Split(v, "\n") {
+		if w := lipgloss.Width(l); w != workNavMax {
+			t.Errorf("line %d is %d wide, want %d: %q", i, w, workNavMax, l)
+		}
+	}
+}
+
+func TestWorkViewRepoNamesStayDistinct(t *testing.T) {
+	boards := []work.RepoBoard{
+		{Repo: "/home/user/enclave-admin"},
+		{Repo: "/home/user/enclave-api"},
+		{Repo: "/home/user/enclave-auth"},
+	}
+	v := wideWork(boards, nil).viewWork()
+	for _, tail := range []string{"admin", "e-api", "-auth"} {
+		lineWith(t, v, tail)
+	}
+}
+
+func TestTruncateMid(t *testing.T) {
+	for _, tc := range []struct {
+		s    string
+		n    int
+		want string
+	}{
+		{"alpha", 10, "alpha"},
+		{"enclave-admin", 10, "encl…admin"},
+		{"enclave-api", 10, "encl…e-api"},
+		{"abcdef", 2, "…f"},
+	} {
+		if got := truncateMid(tc.s, tc.n); got != tc.want {
+			t.Errorf("truncateMid(%q, %d) = %q, want %q", tc.s, tc.n, got, tc.want)
+		}
+	}
+}
+
+func TestWorkClickWideRepoColumn(t *testing.T) {
+	m := wideWork(twoBoards(), nil)
+	m.width, m.focused = workNavMax, true
+	m, _ = click(t, m, 35, 3) // inside the widened repo box, past the old 28
+	if m.workRepo != "/home/user/beta" || m.workFocus != focusRepos {
+		t.Fatalf("repo click: repo=%q focus=%v", m.workRepo, m.workFocus)
 	}
 }
 
@@ -1049,6 +1193,83 @@ func TestWorkDoneCancelled(t *testing.T) {
 	m, cmd := press(t, m, "n")
 	if cmd != nil || m.confirmDone != "" || len(w.dones) != 0 {
 		t.Errorf("cmd=%v armed=%q dones=%v", cmd != nil, m.confirmDone, w.dones)
+	}
+}
+
+func TestWorkDropConfirm(t *testing.T) {
+	w := &fakeWork{}
+	m := boardCard(w)
+	m, _ = press(t, m, "X")
+	if !strings.Contains(m.viewFooter(), "drop fix-login?") {
+		t.Fatalf("footer = %q", m.viewFooter())
+	}
+	m, cmd := press(t, m, "y")
+	m, cmd = driveCmd(t, m, cmd)
+	if want := []removeCall{{"/home/user/alpha", "2026-12-01-fix-login", false}}; !reflect.DeepEqual(w.removes, want) {
+		t.Fatalf("removes = %v", w.removes)
+	}
+	if pm, ok := cmd().(pollMsg); !ok || !pm.scanned {
+		t.Errorf("follow-up poll not scanned")
+	}
+}
+
+func TestWorkDropCancelled(t *testing.T) {
+	w := &fakeWork{}
+	m := boardCard(w)
+	m, _ = press(t, m, "X")
+	m, cmd := press(t, m, "n")
+	if cmd != nil || m.confirmDrop != "" || len(w.removes) != 0 {
+		t.Errorf("cmd=%v armed=%q removes=%v", cmd != nil, m.confirmDrop, w.removes)
+	}
+}
+
+// A card open ledger entries carry asks a second time, naming them, and
+// that yes is the force.
+func TestWorkDropHeldAsksAgain(t *testing.T) {
+	w := &fakeWork{held: 2}
+	m := boardCard(w)
+	m, _ = press(t, m, "X")
+	m, cmd := press(t, m, "y")
+	m, cmd = driveCmd(t, m, cmd)
+	if cmd != nil || m.actionErr != "" {
+		t.Fatalf("cmd=%v actionErr=%q", cmd != nil, m.actionErr)
+	}
+	if f := m.viewFooter(); !strings.Contains(f, "fix-login has 2 open ledger entries") ||
+		!strings.Contains(f, "drop anyway?") {
+		t.Fatalf("footer = %q", f)
+	}
+	m, cmd = press(t, m, "y")
+	_, cmd = driveCmd(t, m, cmd)
+	want := []removeCall{
+		{"/home/user/alpha", "2026-12-01-fix-login", false},
+		{"/home/user/alpha", "2026-12-01-fix-login", true},
+	}
+	if !reflect.DeepEqual(w.removes, want) {
+		t.Fatalf("removes = %v", w.removes)
+	}
+	if pm, ok := cmd().(pollMsg); !ok || !pm.scanned {
+		t.Errorf("follow-up poll not scanned")
+	}
+}
+
+func TestWorkDropRefusesImplementing(t *testing.T) {
+	w := &fakeWork{}
+	m := boardCard(w)
+	m.boards[0].Cards[0].Stage = work.StageImplementing
+	m, cmd := press(t, m, "X")
+	if cmd != nil || m.confirmDrop != "" || !strings.Contains(m.actionErr, "run in progress") {
+		t.Fatalf("cmd=%v armed=%q actionErr=%q", cmd != nil, m.confirmDrop, m.actionErr)
+	}
+}
+
+func TestWorkDropError(t *testing.T) {
+	w := &fakeWork{err: errors.New("run in progress")}
+	m := boardCard(w)
+	m, _ = press(t, m, "X")
+	m, cmd := press(t, m, "y")
+	m, _ = driveCmd(t, m, cmd)
+	if m.actionErr != "drop: run in progress" {
+		t.Fatalf("actionErr = %q", m.actionErr)
 	}
 }
 

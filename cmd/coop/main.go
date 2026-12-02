@@ -372,6 +372,10 @@ func main() {
 			Done: func(repo, slug, reason string) error {
 				return work.Done(repo, []string{slug}, reason, time.Now())
 			},
+			Remove: func(repo, slug string, force bool) error {
+				_, err := work.Remove(repo, slug, force)
+				return err
+			},
 			Coop: exe, // "" when unresolved: the preview pages raw text
 		})
 	final, err := tea.NewProgram(m, tea.WithAltScreen(), tea.WithReportFocus(),

@@ -301,3 +301,66 @@ func Grants() []string {
 func BareGrants() []string {
 	return []string{"coop work ls", "coop work claims", "coop work ledger"}
 }
+
+// ErrRunning refuses removing a card whose run/run.md survives: the run
+// may still hold its manifest's files, and deleting the card would release
+// them under it. Deleting run.md is how a run is abandoned.
+var ErrRunning = errors.New("a run is in progress (delete its run/run.md to abandon it)")
+
+// HeldError refuses removing a card open ledger entries still carry, since
+// those entries are how its finished work reaches the next commit.
+type HeldError struct {
+	Slug    string
+	Entries int
+}
+
+func (e *HeldError) Error() string {
+	return fmt.Sprintf("%s is carried by %d open ledger entries (--force removes it anyway)", e.Slug, e.Entries)
+}
+
+// Remove deletes a card's directory and returns the cards that were
+// waiting on it, which now are not. A live run refuses it whatever force
+// says; open ledger entries tagged with it refuse it unless force, and are
+// left in place either way. The ledger lock is held throughout, so an entry
+// cannot be tagged with the card between the check and the delete.
+func Remove(repo, slug string, force bool) ([]string, error) {
+	c, err := Get(repo, slug)
+	if err != nil {
+		return nil, err
+	}
+	if exists(filepath.Join(c.Dir, "run", "run.md")) {
+		return nil, fmt.Errorf("%s: %w", slug, ErrRunning)
+	}
+	var woke []string
+	err = withLedger(repo, func(dir string) error {
+		if !force {
+			lines, err := openLines(dir)
+			if err != nil {
+				return err
+			}
+			n := 0
+			for _, l := range lines {
+				if e, ok := ParseEntry(l); ok && e.Slug == slug {
+					n++
+				}
+			}
+			if n > 0 {
+				return &HeldError{Slug: slug, Entries: n}
+			}
+		}
+		cards, err := List(repo)
+		if err != nil {
+			return err
+		}
+		for _, o := range cards {
+			if o.Waiting && o.After == slug {
+				woke = append(woke, o.Slug)
+			}
+		}
+		return os.RemoveAll(c.Dir)
+	})
+	if err != nil {
+		return nil, err
+	}
+	return woke, nil
+}

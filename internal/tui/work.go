@@ -1,11 +1,13 @@
 package tui
 
 import (
+	"errors"
 	"fmt"
 	"path/filepath"
 	"strings"
 
 	tea "github.com/charmbracelet/bubbletea"
+	"github.com/charmbracelet/lipgloss"
 	ansitrunc "github.com/muesli/reflow/truncate"
 
 	"coop/internal/hub"
@@ -17,6 +19,9 @@ type WorkStore struct {
 	Boards func(repos []string) []work.RepoBoard
 	Add    func(repo, text string) error
 	Done   func(repo, slug, reason string) error
+	// Remove deletes a card; it returns a *work.HeldError when open ledger
+	// entries carry the card and force is false.
+	Remove func(repo, slug string, force bool) error
 	// Coop is the running binary, which renders a card file as markdown
 	// in the preview (hub.ViewFileCmd); "" pages the raw text instead.
 	Coop string
@@ -38,9 +43,11 @@ func (m Model) WithWork(w *WorkStore) Model {
 // A configured entry resolves to its repo root like a pane's path does,
 // so a subdirectory shares its repo's board; one in no repo (not cloned
 // yet) keeps its cleaned path and shows as an empty board. A pane whose
-// path is in no repo is skipped.
-func workRepos(config []string, panes []hub.Pane) []string {
-	var out []string
+// path is in no repo is skipped. roots maps each pane path that is in a
+// repo to that repo's root, so the session list can find a heading's
+// board without walking the filesystem itself.
+func workRepos(config []string, panes []hub.Pane) (out []string, roots map[string]string) {
+	roots = map[string]string{}
 	seen := map[string]bool{}
 	add := func(r string) {
 		if !seen[r] {
@@ -61,9 +68,10 @@ func workRepos(config []string, panes []hub.Pane) []string {
 		}
 		if r, err := work.RepoRoot(p.Path); err == nil {
 			add(r)
+			roots[p.Path] = r
 		}
 	}
-	return out
+	return out, roots
 }
 
 // workTotals sums review and inbox counts across every scanned repo.
@@ -79,25 +87,62 @@ func (m Model) workTotals() (review, inbox int) {
 // the cross-repo review and inbox totals when they are non-zero.
 func (m Model) headerCounts() string {
 	s := fmt.Sprintf("%d sessions", m.sessionCount())
-	review, inbox := m.workTotals()
-	if review > 0 {
-		s += fmt.Sprintf(" · %d review", review)
-	}
-	if inbox > 0 {
-		s += fmt.Sprintf(" · %d inbox", inbox)
+	if c := countsText(m.workTotals()); c != "" {
+		s += " · " + c
 	}
 	return s
 }
 
-// Work-mode geometry: the wide nav is a 28-column repo box beside a
-// 44-column board box, and it is only worth taking when the preview
-// still gets minPreview columns beside it (plus the split's divider).
+// countsText is "1 review · 3 inbox", leaving out a zero count.
+func countsText(review, inbox int) string {
+	var parts []string
+	if review > 0 {
+		parts = append(parts, fmt.Sprintf("%d review", review))
+	}
+	if inbox > 0 {
+		parts = append(parts, fmt.Sprintf("%d inbox", inbox))
+	}
+	return strings.Join(parts, " · ")
+}
+
+// repoCounts is the counts for the repo a pane path is in, "" until a
+// scan has resolved that path.
+func (m Model) repoCounts(path string) string {
+	root, ok := m.paneRoots[path]
+	if !ok {
+		return ""
+	}
+	for _, b := range m.boards {
+		if b.Repo == root {
+			return countsText(b.Counts.Review, b.Counts.Inbox)
+		}
+	}
+	return ""
+}
+
+// Work-mode geometry: the wide nav is at least a 28-column repo box
+// beside a 44-column board box, and it is only worth taking when the
+// preview still gets minPreview columns beside it (plus the split's
+// divider). A wider window gives it two fifths of its width, up to
+// workNavMax, shared evenly between the two boxes.
 const (
 	workNavWidth  = 72
+	workNavMax    = 110
 	workRepoCols  = 28
 	workBoardCols = 44
 	minPreview    = 40
 )
+
+// workNavFor is the wide nav's width for a window cols wide.
+func workNavFor(cols int) int {
+	return min(max(cols*2/5, workNavWidth), workNavMax)
+}
+
+// workRepoWidth is the repo box's width when the nav is drawn width wide:
+// the floor plus half of whatever the nav has beyond its own.
+func workRepoWidth(width int) int {
+	return workRepoCols + max(width-workNavWidth, 0)/2
+}
 
 // workFocus is the board column the keys drive.
 type workFocus int
@@ -253,6 +298,17 @@ func (m Model) handleWorkKey(msg tea.KeyMsg) (Model, tea.Cmd, bool) {
 		if c, ok := m.selCard(); ok {
 			b, _ := m.selBoard()
 			m.confirmDone, m.confirmDoneRepo = c.Slug, b.Repo
+		}
+		return m, nil, true
+	case "X":
+		if c, ok := m.selCard(); ok {
+			b, _ := m.selBoard()
+			// Refused before asking: the store would refuse it anyway.
+			if c.Stage == work.StageImplementing {
+				m.actionErr = work.ShortSlug(c.Slug) + " has a run in progress — delete its run.md to abandon it"
+				return m, nil, true
+			}
+			m.confirmDrop, m.confirmDropRepo, m.confirmDropHeld = c.Slug, b.Repo, 0
 		}
 		return m, nil, true
 	case "up", "k", "down", "j":
@@ -449,7 +505,7 @@ func (m Model) workRowAt(x, y int) (focus workFocus, idx int, ok bool) {
 	focus = m.workFocus
 	if l.twoCol {
 		focus = focusBoard
-		if x < workRepoCols {
+		if x < workRepoWidth(m.width) {
 			focus = focusRepos
 		}
 	}
@@ -496,7 +552,10 @@ func (m Model) workCursor(col workFocus) string {
 // workRepoLines is the repo column's visible rows: the column header,
 // then one row per repo — cursor, name, live mark, rv im pl in.
 func (m Model) workRepoLines(l workLayout) []string {
-	lines := []string{footStyle.Render(pad(" repo", 12) + " rv im pl in")}
+	// cursor, live mark and four 3-wide counts take 14 of the box's inner
+	// width; the name gets the rest.
+	nameW := workRepoWidth(m.width) - 4 - 14
+	lines := []string{footStyle.Render(pad(" repo", nameW+2) + " rv im pl in")}
 	sel := m.selBoardIdx()
 	for i := l.repoStart; i < len(m.boards) && len(lines) < l.rows; i++ {
 		b := m.boards[i]
@@ -511,7 +570,7 @@ func (m Model) workRepoLines(l workLayout) []string {
 				break
 			}
 		}
-		line := cur + pad(truncate(filepath.Base(b.Repo), 10), 10) + live
+		line := cur + pad(truncateMid(filepath.Base(b.Repo), nameW), nameW) + live
 		for _, n := range []int{b.Counts.Review, b.Counts.Implementing, b.Counts.Planned, b.Counts.Inbox} {
 			s := "·"
 			if n > 0 {
@@ -525,9 +584,10 @@ func (m Model) workRepoLines(l workLayout) []string {
 }
 
 // workBoardLines is the board column's visible rows: stage headings and
-// cards — cursor, live mark, short slug, then what the card waits on, its
-// progress, or where it came from.
+// cards — cursor, live mark, short slug, then, flush right, what the card
+// waits on or its progress.
 func (m Model) workBoardLines(l workLayout) []string {
+	inner := m.width - workRepoWidth(m.width) - 4
 	if len(l.board) == 0 {
 		return []string{footStyle.Render("nothing open")}
 	}
@@ -550,14 +610,16 @@ func (m Model) workBoardLines(l workLayout) []string {
 			live = "●"
 		}
 		right := c.Detail
-		switch {
-		case c.Waiting:
+		if c.Waiting {
 			right = "⏳ " + work.ShortSlug(c.After)
-		case right == "" && c.From != "":
-			right = "from " + work.ShortSlug(c.From)
 		}
-		lines = append(lines, cur+live+" "+pad(truncate(work.ShortSlug(c.Slug), 20), 20)+
-			" "+truncate(right, 16))
+		slugW := inner - 3
+		if right != "" {
+			right = truncate(right, 16)
+			slugW -= 1 + lipgloss.Width(right)
+		}
+		lines = append(lines, cur+live+" "+pad(truncate(work.ShortSlug(c.Slug), slugW), slugW)+
+			" "+right)
 	}
 	return lines
 }
@@ -590,10 +652,10 @@ func (m Model) viewWork() string {
 	if m.focused {
 		st = frameFocus
 	}
-	lw := workRepoCols
+	lw := workRepoWidth(m.width)
 	rw := workBoardCols
 	if m.width > 0 {
-		rw = max(m.width-workRepoCols, 8)
+		rw = max(m.width-lw, 8)
 	}
 	w := lw + rw
 	cell := func(lines []string, i, width int) string {
@@ -626,20 +688,41 @@ func (m Model) workHints() []string {
 	switch {
 	case m.showHelp:
 		return []string{"↑/↓ move", "→/l/enter open board", "←/h/esc repos",
-			"enter launch", "D done", "+ add", "click select",
+			"enter launch", "D done", "X drop", "+ add", "click select",
 			"w sessions", "esc sessions (repos)", "pgup/pgdn scroll msg",
 			"q quit", "? close"}
 	case m.workFocus == focusBoard:
-		return []string{"↑↓ card", "enter launch", "D done", "+ add",
+		return []string{"↑↓ card", "enter launch", "D done", "X drop", "+ add",
 			"← repos", "w sessions", "? help"}
 	}
 	return []string{"↑↓ repo", "→ open board", "+ add", "w sessions", "? help"}
 }
 
-// workChangedMsg is an add or a dismissal landing; adding says which.
+// workChangedMsg is an add, a dismissal or a removal landing; adding and
+// dropping say which.
 type workChangedMsg struct {
-	err    error
-	adding bool
+	err      error
+	adding   bool
+	dropping bool
+}
+
+// workHeldMsg is an unforced removal refused because open ledger entries
+// carry the card; it re-arms the confirm so that yes forces it.
+type workHeldMsg struct {
+	repo, slug string
+	entries    int
+}
+
+// dropQuestion is the confirm a removal asks.
+func (m Model) dropQuestion() string {
+	slug := work.ShortSlug(m.confirmDrop)
+	switch m.confirmDropHeld {
+	case 0:
+		return "drop " + slug + "?"
+	case 1:
+		return slug + " has 1 open ledger entry — drop anyway?"
+	}
+	return fmt.Sprintf("%s has %d open ledger entries — drop anyway?", slug, m.confirmDropHeld)
 }
 
 // workAddRepoName is the base name of the repo the add prompt targets.
@@ -658,6 +741,18 @@ func (m Model) workDoneCmd(repo, slug string) tea.Cmd {
 	done := m.work.Done
 	return func() tea.Msg {
 		return workChangedMsg{err: done(repo, slug, "dismissed in coop")}
+	}
+}
+
+func (m Model) workDropCmd(repo, slug string, force bool) tea.Cmd {
+	remove := m.work.Remove
+	return func() tea.Msg {
+		err := remove(repo, slug, force)
+		var held *work.HeldError
+		if errors.As(err, &held) {
+			return workHeldMsg{repo: repo, slug: slug, entries: held.Entries}
+		}
+		return workChangedMsg{err: err, dropping: true}
 	}
 }
 

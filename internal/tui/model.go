@@ -32,7 +32,8 @@ type pollMsg struct {
 	title       string // live pane title set during the poll; "" if none
 	arbiterMode string // socket-global arbiter mode read this poll
 	boards      []work.RepoBoard
-	scanned     bool // the work store was scanned this poll; boards is fresh
+	scanned     bool              // the work store was scanned this poll; boards is fresh
+	roots       map[string]string // pane path → repo root, from that scan
 	err         error
 }
 
@@ -102,6 +103,9 @@ type Model struct {
 	workAddRepo     string // the repo that prompt adds to, fixed when it opens
 	confirmDone     string // card slug armed for dismissal; "" = disarmed
 	confirmDoneRepo string // the repo that card lives in
+	confirmDrop     string // card slug armed for removal; "" = disarmed
+	confirmDropRepo string // the repo that card lives in
+	confirmDropHeld int    // open ledger entries carrying it; > 0 = yes forces
 
 	confirmLaunch     string // waiting card slug armed for launch; "" = disarmed
 	confirmLaunchRepo string // the repo that card lives in
@@ -136,10 +140,12 @@ type Model struct {
 	// work is the injected work store; nil disables work mode. boards is
 	// the last scan's result, refreshed every scanEvery ticks or sooner
 	// when scanDue is set.
-	work    *WorkStore
-	boards  []work.RepoBoard
-	ticks   int
-	scanDue bool
+	work   *WorkStore
+	boards []work.RepoBoard
+	// paneRoots maps a pane path to its repo root, from the last scan.
+	paneRoots map[string]string
+	ticks     int
+	scanDue   bool
 
 	// Work mode: the board replaces the session list. workNarrow means
 	// the window was too narrow for the wide nav when it opened, so one
@@ -148,6 +154,7 @@ type Model struct {
 	// reorders or drops either falls back instead of pointing elsewhere.
 	workMode   bool
 	workNarrow bool
+	workWidth  int // the wide nav's width, chosen from the window when it opened
 	workFocus  workFocus
 	workRepo   string
 	workCard   string
@@ -262,6 +269,7 @@ func (m Model) poll() tea.Cmd {
 			}
 		}
 		var boards []work.RepoBoard
+		var roots map[string]string
 		if scan {
 			// A config that will not load reads as no configured repos:
 			// the picker is where config errors surface.
@@ -271,10 +279,12 @@ func (m Model) poll() tea.Cmd {
 					config = r
 				}
 			}
-			boards = boardsOf(workRepos(config, panes))
+			var repos []string
+			repos, roots = workRepos(config, panes)
+			boards = boardsOf(repos)
 		}
 		return pollMsg{panes: panes, hubs: hubs, liveGone: liveGone, title: title,
-			arbiterMode: mode, boards: boards, scanned: scan}
+			arbiterMode: mode, boards: boards, roots: roots, scanned: scan}
 	}
 }
 
@@ -636,7 +646,7 @@ func (m Model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 		m.arbiterMode = msg.arbiterMode
 		if msg.scanned {
-			m.boards = msg.boards
+			m.boards, m.paneRoots = msg.boards, msg.roots
 			m.scanDue = false
 		}
 		m.selectedID = pickPane(m.panes, m.selectedID)
@@ -678,6 +688,7 @@ func (m Model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case workOpenMsg:
 		m.workMode = true
 		m.workNarrow = msg.cols < workNavWidth+1+minPreview
+		m.workWidth = workNavFor(msg.cols)
 		m.workFocus = focusRepos
 		m.scanDue, m.repin = true, true
 		return m, m.poll()
@@ -698,6 +709,8 @@ func (m Model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			verb := "done: "
 			if msg.adding {
 				verb = "add: "
+			} else if msg.dropping {
+				verb = "drop: "
 			}
 			m.actionErr = verb + msg.err.Error()
 			return m, nil
@@ -705,6 +718,10 @@ func (m Model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.workAdding, m.workText, m.workAddRepo = false, "", ""
 		m.scanDue = true
 		return m, m.poll()
+
+	case workHeldMsg:
+		m.confirmDrop, m.confirmDropRepo, m.confirmDropHeld = msg.slug, msg.repo, msg.entries
+		return m, nil
 
 	case livePaneMsg:
 		m.ensuring = false
@@ -838,7 +855,7 @@ func (m Model) handleMouse(msg tea.MouseMsg) (tea.Model, tea.Cmd) {
 		borderCmd = m.setBorderCmd(false)
 	}
 	if m.confirmQuit || m.confirmKillAll > 0 || m.confirmKill != "" ||
-		m.workAdding || m.confirmDone != "" || m.confirmLaunch != "" {
+		m.workAdding || m.confirmDone != "" || m.confirmDrop != "" || m.confirmLaunch != "" {
 		return m, borderCmd
 	}
 	if m.workMode {
@@ -995,6 +1012,17 @@ func (m Model) handleKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 			return m, nil
 		}
 		return m, m.workDoneCmd(repo, slug)
+	}
+
+	// Armed card removal: y removes it, forced when the store already said
+	// ledger entries carry it; anything else disarms and is swallowed.
+	if m.confirmDrop != "" {
+		repo, slug, force := m.confirmDropRepo, m.confirmDrop, m.confirmDropHeld > 0
+		m.confirmDrop, m.confirmDropRepo, m.confirmDropHeld = "", "", 0
+		if msg.String() != "y" {
+			return m, nil
+		}
+		return m, m.workDropCmd(repo, slug, force)
 	}
 
 	// Armed launch of a waiting card: y launches it anyway, re-read from
@@ -1429,10 +1457,13 @@ func (s statColumn) next() statColumn {
 }
 
 // navCols is the nav pane's current width — navWidth, plus the stat
-// column when one is showing, or workNavWidth for the wide work board.
+// column when one is showing, or the width the wide work board chose.
 func (m Model) navCols() int {
 	if m.workMode && !m.workNarrow {
-		return workNavWidth
+		if m.workWidth == 0 {
+			return workNavWidth
+		}
+		return m.workWidth
 	}
 	if m.statCol == statColOff {
 		return navWidth
@@ -1534,6 +1565,17 @@ func truncate(s string, n int) string {
 		return s
 	}
 	return string(r[:n-1]) + "…"
+}
+
+// truncateMid shortens s to n runes by cutting from its middle, so names
+// sharing a long prefix (enclave-admin, enclave-api) stay told apart.
+func truncateMid(s string, n int) string {
+	r := []rune(s)
+	if len(r) <= n {
+		return s
+	}
+	head := (n - 1) / 2
+	return string(r[:head]) + "…" + string(r[len(r)-(n-1-head):])
 }
 
 // pad right-pads s to n display columns. fmt's %-*s counts bytes, which
@@ -1660,7 +1702,7 @@ func (m Model) viewNav() string {
 	for _, p := range m.panes {
 		if r := p.Repo(); r != repo {
 			repo = r
-			b.WriteString(titleStyle.Render(repo) + "\n")
+			b.WriteString(m.navHeading(repo, p.Path) + "\n")
 		}
 		st := statusStyle(p.Status)
 		mark := " "
@@ -1681,6 +1723,18 @@ func (m Model) viewNav() string {
 		}
 	}
 	return b.String()
+}
+
+// navHeading is a repo group's heading: its name, then that repo's card
+// counts right-aligned, the name giving way when both do not fit.
+func (m Model) navHeading(name, path string) string {
+	counts := m.repoCounts(path)
+	if counts == "" {
+		return titleStyle.Render(name)
+	}
+	w := m.width - 4 - lipgloss.Width(counts)
+	name = truncate(name, max(w-1, 1))
+	return pad(titleStyle.Render(name), w) + footStyle.Render(counts)
 }
 
 // filteredRepos narrows the picker list to repos whose base name
@@ -1828,6 +1882,9 @@ func (m Model) viewFooter() string {
 	inner := m.width - 4 // frame() draws "│ " and " │"
 	if m.confirmLaunch != "" {
 		return viewConfirm(inner, m.launchQuestion(), "y launch", "esc cancel")
+	}
+	if m.confirmDrop != "" {
+		return viewConfirm(inner, m.dropQuestion(), "y drop", "esc cancel")
 	}
 	if m.confirmDone != "" {
 		return viewConfirm(inner, "done "+work.ShortSlug(m.confirmDone)+"?", "y confirm", "esc cancel")
