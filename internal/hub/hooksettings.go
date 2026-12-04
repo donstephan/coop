@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"strings"
 )
 
 // hookEvents is every Claude Code hook event coop hook subscribes to —
@@ -32,7 +33,7 @@ func DefaultHookSettingsPath() string {
 // the fallback shape, used for a session whose repo has no toolbox to
 // derive grants from.
 func WriteHookSettings(path, exe string) error {
-	return WriteSessionSettings(path, exe, nil)
+	return WriteSessionSettings(path, exe, "", nil)
 }
 
 // WriteSessionSettings writes the settings file injected into launched
@@ -61,7 +62,10 @@ func WriteHookSettings(path, exe string) error {
 // commands legitimately run with no arguments: whether Bash(<body> *) also
 // matches a bare <body> is not something coop has verified, and granting
 // both forms means the question never has to be answered.
-func WriteSessionSettings(path, exe string, allow []string, exact ...string) error {
+//
+// readDir, when set, is granted for reading (ReadDirRule): the plugin
+// directory, whose skills read files beside their SKILL.md.
+func WriteSessionSettings(path, exe, readDir string, allow []string, exact ...string) error {
 	type hookCmd struct {
 		Type    string `json:"type"`
 		Command string `json:"command"`
@@ -79,7 +83,7 @@ func WriteSessionSettings(path, exe string, allow []string, exact ...string) err
 	doc := map[string]any{"hooks": hooks}
 	// Omitted entirely rather than written empty: a session on a repo with
 	// no grants must look exactly like a session from before this existed.
-	if rules := SessionRules(allow, exact); len(rules) > 0 {
+	if rules := SessionRules(readDir, allow, exact); len(rules) > 0 {
 		doc["permissions"] = map[string]any{"allow": rules}
 	}
 	raw, err := json.MarshalIndent(doc, "", "  ")
@@ -106,16 +110,41 @@ func BashExactRule(body string) string {
 	return "Bash(" + body + ")"
 }
 
+// ReadDirRule renders the rule that lets a session read everything under
+// dir, an absolute path outside its working directory ("//" anchors the
+// pattern at the filesystem root). It is how the plugin's skills reach
+// the files shipped beside their SKILL.md.
+//
+// It replaced --add-dir, which made claude stop every launch on a trust
+// dialog for the directory, and which granted write as well. Verified
+// against claude 2.1.336 rather than assumed: without the rule a Read
+// there is refused for want of permission, with it the Read runs, and a
+// session launched with the rule and no --add-dir shows no dialog.
+//
+// "" for a path that is not absolute or that carries a character which
+// would close the rule early or widen its glob. That costs a prompt on
+// the first read; a malformed rule could mean more than the path says.
+func ReadDirRule(dir string) string {
+	if !filepath.IsAbs(dir) || strings.ContainsAny(dir, "()*?[]{}") {
+		return ""
+	}
+	return "Read(/" + filepath.Clean(dir) + "/**)"
+}
+
 // SessionRules is the allow list WriteSessionSettings writes, in order:
-// the wildcard rules, then the exact ones. Exported so `coop tools grants`
-// prints the writer's own list rather than re-rendering it.
-func SessionRules(allow, exact []string) []string {
+// the wildcard rules, the exact ones, then the read rule for readDir.
+// Exported so `coop tools grants` prints the writer's own list rather
+// than re-rendering it.
+func SessionRules(readDir string, allow, exact []string) []string {
 	var rules []string
 	for _, body := range allow {
 		rules = append(rules, BashRule(body))
 	}
 	for _, body := range exact {
 		rules = append(rules, BashExactRule(body))
+	}
+	if r := ReadDirRule(readDir); r != "" {
+		rules = append(rules, r)
 	}
 	return rules
 }

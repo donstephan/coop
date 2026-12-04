@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"coop/internal/hub"
+	"coop/internal/skills"
 	"coop/internal/toolbox"
 	"coop/internal/work"
 )
@@ -25,7 +26,7 @@ func TestNewToolboxCmdRejectsBadIdle(t *testing.T) {
 	// Caught at generation, where the answer is still "no shims and an
 	// untouched PATH". Left to the first exec it would be every shimmed
 	// command in every live session failing on one bad line.
-	fn, err := newToolboxCmd(writeConfig(t, `{"toolbox":{"idle_timeout":"soon"}}`))
+	fn, err := newToolboxCmd(writeConfig(t, `{"toolbox":{"idle_timeout":"soon"}}`), false)
 	if err == nil {
 		t.Fatal("an unparseable idle_timeout must fail generation")
 	}
@@ -35,7 +36,7 @@ func TestNewToolboxCmdRejectsBadIdle(t *testing.T) {
 }
 
 func TestNewToolboxCmdDisabled(t *testing.T) {
-	fn, err := newToolboxCmd(writeConfig(t, `{"toolbox":{"enabled":false}}`))
+	fn, err := newToolboxCmd(writeConfig(t, `{"toolbox":{"enabled":false}}`), false)
 	if err != nil {
 		t.Fatalf("disabled toolbox should not error: %v", err)
 	}
@@ -161,7 +162,7 @@ func grantsFixture(t *testing.T, cfg string, shims ...string) string {
 // workRules is what every coop-launched session gets whatever its repo
 // declares, so every grants listing ends with it.
 func workRules() string {
-	return strings.Join(hub.SessionRules(work.Grants(), work.BareGrants()), "\n")
+	return strings.Join(hub.SessionRules(skills.DefaultPluginDir(), work.Grants(), work.BareGrants()), "\n")
 }
 
 // stdout is the rules alone so the command composes; everything that
@@ -299,5 +300,34 @@ func TestSkippedMountsWarning(t *testing.T) {
 		if !strings.Contains(msg, want) {
 			t.Errorf("warning = %q, want it to name %q", msg, want)
 		}
+	}
+}
+
+func TestNewToolboxCmdDetach(t *testing.T) {
+	bin := t.TempDir()
+	if err := os.WriteFile(filepath.Join(bin, "docker"), []byte("#!/bin/sh\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", bin)
+	var got []string
+	old := prepareSpawn
+	prepareSpawn = func(argv, env []string) error { got = argv; return nil }
+	t.Cleanup(func() { prepareSpawn = old })
+	fn, err := newToolboxCmd(writeConfig(t, `{}`), true)
+	if err != nil || fn == nil {
+		t.Fatalf("fn=%v err=%v", fn != nil, err)
+	}
+	fn("/home/user/sprocket-v2", "claude")
+	exe, _ := os.Executable()
+	want := []string{exe, "tools", "prepare", "/home/user/sprocket-v2"}
+	if strings.Join(got, "\x00") != strings.Join(want, "\x00") {
+		t.Fatalf("argv = %q, want %q", got, want)
+	}
+}
+
+func TestToolsPrepareResolvesRepo(t *testing.T) {
+	var out, errb bytes.Buffer
+	if code := runToolsCLI([]string{"tools", "prepare"}, &out, &errb); code != 2 {
+		t.Fatalf("code = %d, want 2 (stderr %q)", code, errb.String())
 	}
 }

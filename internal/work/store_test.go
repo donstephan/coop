@@ -304,13 +304,13 @@ func TestEnsureDockerignore(t *testing.T) {
 		if _, err := Add(repo, "x", AddOptions{}, storeNow); err != nil {
 			t.Fatal(err)
 		}
-		if got := readFile(t, path(repo)); got != "work/\nledger/\n" {
+		if got := readFile(t, path(repo)); got != "work/\nledger/\ncommander/\n" {
 			t.Fatalf("got %q", got)
 		}
 	})
 	for name, tc := range map[string]struct{ in, want string }{
-		"no trailing newline": {"secrets", "secrets\nwork/\nledger/\n"},
-		"partial":             {"work/\n", "work/\nledger/\n"},
+		"no trailing newline": {"secrets", "secrets\nwork/\nledger/\ncommander/\n"},
+		"partial":             {"work/\n", "work/\nledger/\ncommander/\n"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			repo := t.TempDir()
@@ -369,9 +369,36 @@ func TestClaims(t *testing.T) {
 	}
 }
 
+func TestRoundDir(t *testing.T) {
+	repo := t.TempDir()
+
+	dir, err := RoundDir(repo)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if dir != filepath.Join(repo, ".coop", "commander") {
+		t.Fatalf("RoundDir = %s", dir)
+	}
+	if got := readFile(t, filepath.Join(dir, ".gitignore")); got != "*\n" {
+		t.Fatalf("commander .gitignore = %q", got)
+	}
+	if got := readFile(t, filepath.Join(repo, ".coop", ".dockerignore")); got != "work/\nledger/\ncommander/\n" {
+		t.Fatalf(".dockerignore = %q", got)
+	}
+
+	writeFile(t, filepath.Join(dir, ".gitignore"), "*\n!keep\n")
+	if _, err := RoundDir(repo); err != nil {
+		t.Fatal(err)
+	}
+	if got := readFile(t, filepath.Join(dir, ".gitignore")); got != "*\n!keep\n" {
+		t.Fatalf("edited .gitignore overwritten: %q", got)
+	}
+}
+
 func TestGrants(t *testing.T) {
 	want := []string{"coop work add", "coop work ls", "coop work path",
-		"coop work run", "coop work claims", "coop work ledger", "coop work unpark"}
+		"coop work run", "coop work claims", "coop work ledger", "coop work unpark",
+		"coop work launch", "coop work sessions", "coop work watch", "coop work round"}
 	got := Grants()
 	if !reflect.DeepEqual(got, want) {
 		t.Fatalf("got %v", got)
@@ -389,7 +416,8 @@ func TestGrants(t *testing.T) {
 // The verbs legitimately run with no arguments, each of which must also be
 // a wildcard grant: the exact form only covers the bare call.
 func TestBareGrants(t *testing.T) {
-	want := []string{"coop work ls", "coop work claims", "coop work ledger"}
+	want := []string{"coop work ls", "coop work claims", "coop work ledger",
+		"coop work sessions", "coop work watch", "coop work round"}
 	got := BareGrants()
 	if !reflect.DeepEqual(got, want) {
 		t.Fatalf("got %v", got)

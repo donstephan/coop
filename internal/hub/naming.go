@@ -30,7 +30,7 @@ func UniqueSessionName(existing []string, base string) string {
 }
 
 // PromptCommand is claudeCmd with prompt as its positional argument. It
-// goes on the base command, so the launcher's variadic --add-dir stays last.
+// goes on the base command, ahead of the flags the launcher appends.
 func PromptCommand(claudeCmd, prompt string) string {
 	return claudeCmd + " " + shellQuote(prompt)
 }

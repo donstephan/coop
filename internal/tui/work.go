@@ -11,6 +11,7 @@ import (
 	"github.com/charmbracelet/lipgloss"
 	ansitrunc "github.com/muesli/reflow/truncate"
 
+	"coop/internal/fleet"
 	"coop/internal/hub"
 	"coop/internal/work"
 )
@@ -389,21 +390,6 @@ func (m Model) findCard(repo, slug string) (work.Card, bool) {
 	return work.Card{}, false
 }
 
-// cardPrompt is the slash command that takes a card at stage its next
-// step, "" for a stage with nothing to launch. The one place to change if
-// a positional slash command turns out not to run.
-func cardPrompt(stage work.Stage, slug string) string {
-	switch stage {
-	case work.StageInbox:
-		return "/coop:brainstorm " + slug
-	case work.StageSpecced:
-		return "/coop:plan " + slug
-	case work.StagePlanned, work.StageImplementing:
-		return "/coop:sdd " + slug
-	}
-	return ""
-}
-
 // launchQuestion is the confirm a waiting or parked card's launch asks.
 // Parked wins: it is the decision the human made themselves.
 func (m Model) launchQuestion() string {
@@ -448,17 +434,17 @@ func (m Model) launchCard(c work.Card, repo string, confirmed bool) (Model, tea.
 		m.actionErr = short + " is in review — waiting on your commit and /coop:ledger close"
 		return m, nil
 	}
-	prompt := cardPrompt(c.Stage, c.Slug)
+	prompt := fleet.Prompt(c.Stage, c.Slug)
 	if prompt == "" {
 		return m, nil
 	}
-	name := hub.UniqueSessionName(m.sessionNames(), filepath.Base(repo)+"-"+short)
+	name := fleet.SessionName(m.sessionNames(), repo, c.Slug)
 	m.pendingSession = name
 	m.launchRepo, m.launchSlug, m.launchTick = repo, c.Slug, m.ticks
 	m.workMode = false
 	// The pollMsg after createdMsg re-pins the nav to its session width.
 	m.repin = true
-	cmd := m.newSessionCmd(name, repo, hub.PromptCommand(m.claudeCmd, prompt), c.Slug)
+	cmd := m.newSessionCmd(name, repo, hub.PromptCommand(m.claudeCmd, prompt), c.Slug, fleet.StepOf(c.Stage))
 	if c.Parked && m.work != nil && m.work.Unpark != nil {
 		// Unparked on the way so a card being worked on is back in the
 		// counts. Best-effort: a failure leaves it parked, which the board

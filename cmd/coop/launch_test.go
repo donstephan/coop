@@ -7,12 +7,10 @@ import (
 	"coop/internal/hub"
 )
 
-// --add-dir is variadic, so anything appended after it is read as another
-// directory rather than as a flag. That is the constraint that forces the
-// whole command to be assembled per session, and it fails silently: the
-// session starts, --settings is swallowed as a path, and the status tier
-// and every grant vanish with nothing logged.
-func TestLauncherKeepsAddDirLast(t *testing.T) {
+// A launched session carries --settings and --plugin-dir and no
+// --add-dir, which would stop every launch on claude's trust dialog for
+// the plugin directory.
+func TestLauncherAddsNoDirectory(t *testing.T) {
 	l := launcher{
 		hooks:          true,
 		exe:            "/home/user/bin/coop",
@@ -22,17 +20,11 @@ func TestLauncherKeepsAddDirLast(t *testing.T) {
 		settingsFor:    func(_, _ string) string { return "/state/coop/toolbox/sprocket-v2-a1b2c3/settings.json" },
 	}
 	got := l.command("/home/user/sprocket-v2", "claude")
-
-	settings, plugin := strings.Index(got, "--settings"), strings.Index(got, "--plugin-dir")
-	addDir := strings.Index(got, "--add-dir")
-	if settings < 0 || plugin < 0 || addDir < 0 {
+	if !strings.Contains(got, "--settings") || !strings.Contains(got, "--plugin-dir") {
 		t.Fatalf("missing a flag: %q", got)
 	}
-	if rest := got[addDir+len("--add-dir"):]; strings.Contains(rest, " --") {
-		t.Errorf("a flag follows --add-dir: %q", got)
-	}
-	if !(settings < plugin && plugin < addDir) {
-		t.Errorf("flag order is settings=%d plugin=%d add-dir=%d in %q", settings, plugin, addDir, got)
+	if strings.Contains(got, "--add-dir") {
+		t.Errorf("--add-dir is back: %q", got)
 	}
 }
 
@@ -99,38 +91,21 @@ func TestLauncherHooksOffAppendsNoSettings(t *testing.T) {
 	}
 }
 
-// A duplicate's resume flags ride on the base command, so the launcher
-// must still put --add-dir after them.
-func TestLauncherKeepsAddDirLastForFork(t *testing.T) {
+// A positional prompt and a duplicate's resume flags ride on the base
+// command, ahead of everything the launcher appends.
+func TestLauncherAppendsAfterBase(t *testing.T) {
 	l := launcher{
 		hooks:          true,
 		exe:            "/home/user/bin/coop",
 		globalSettings: "/state/coop/hooks-settings.json",
 		pluginDir:      "/state/coop/plugin",
 	}
-	got := l.command("/home/user/sprocket-v2", hub.ForkCommand("claude", "abc"))
-	addDir := strings.Index(got, "--add-dir")
-	if addDir < 0 || strings.Index(got, "--fork-session") > addDir {
-		t.Fatalf("--fork-session must precede --add-dir: %q", got)
-	}
-	if rest := got[addDir+len("--add-dir"):]; strings.Contains(rest, " --") {
-		t.Errorf("a flag follows --add-dir: %q", got)
-	}
-}
-
-func TestLauncherKeepsAddDirLastForPrompt(t *testing.T) {
-	l := launcher{
-		hooks:          true,
-		exe:            "/home/user/bin/coop",
-		globalSettings: "/state/coop/hooks-settings.json",
-		pluginDir:      "/state/coop/plugin",
-	}
-	got := l.command("/home/user/sprocket-v2", hub.PromptCommand("claude", "/coop:sdd 2026-12-01-x"))
-	addDir := strings.Index(got, "--add-dir")
-	if addDir < 0 || strings.Index(got, "'/coop:sdd 2026-12-01-x'") < 0 || strings.Index(got, "'/coop:sdd 2026-12-01-x'") > addDir {
-		t.Fatalf("quoted prompt must precede --add-dir: %q", got)
-	}
-	if rest := got[addDir+len("--add-dir"):]; strings.Contains(rest, " --") {
-		t.Errorf("a flag follows --add-dir: %q", got)
+	for _, base := range []string{
+		hub.ForkCommand("claude", "abc"),
+		hub.PromptCommand("claude", "/coop:sdd 2026-12-01-x"),
+	} {
+		if got := l.command("/home/user/sprocket-v2", base); !strings.HasPrefix(got, base+" --settings") {
+			t.Errorf("base command is not the prefix: %q", got)
+		}
 	}
 }

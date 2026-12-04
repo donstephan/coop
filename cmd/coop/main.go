@@ -286,14 +286,28 @@ func main() {
 	// The pieces of a session's command are resolved here; the command
 	// itself is assembled per session, in sessionCmd below. It has to be:
 	// the --settings file is per-repo because it carries that repo's
-	// Bash(<tool> *) grants, and skills.WithPlugin's --add-dir is variadic
-	// and must stay last, so nothing can be appended after it later.
+	// Bash(<tool> *) grants.
 	//
 	// exe names the running binary for both the hooks it registers and the
 	// shims it writes. Without it there is no hook settings file to write.
 	exe, exeErr := os.Executable()
 	if exeErr != nil {
 		fmt.Fprintln(os.Stderr, "coop: own path:", exeErr)
+	}
+	// The coop plugin, carrying the /coop:init skill. Best-effort for the
+	// same reason: a failed write costs new sessions one skill, and claude
+	// starts normally on a --plugin-dir that isn't there, so a half-done
+	// state can't wedge a launch. Resolved before the settings files,
+	// which carry the rule letting a session read this directory.
+	pluginDir := ""
+	if *plugin {
+		if d := skills.DefaultPluginDir(); d != "" {
+			if werr := skills.WritePlugin(d); werr == nil {
+				pluginDir = d
+			} else {
+				fmt.Fprintln(os.Stderr, "coop: plugin:", werr)
+			}
+		}
 	}
 	// The fallback settings file: coop hook on every event plus the coop
 	// work capture grants, and nothing repo-specific, for a session whose
@@ -305,24 +319,10 @@ func main() {
 	globalSettings := ""
 	if *hooks && exeErr == nil {
 		if p := hub.DefaultHookSettingsPath(); p != "" {
-			if werr := hub.WriteSessionSettings(p, exe, work.Grants(), work.BareGrants()...); werr == nil {
+			if werr := hub.WriteSessionSettings(p, exe, pluginDir, work.Grants(), work.BareGrants()...); werr == nil {
 				globalSettings = p
 			} else {
 				fmt.Fprintln(os.Stderr, "coop: hook settings:", werr)
-			}
-		}
-	}
-	// The coop plugin, carrying the /coop:init skill. Best-effort for the
-	// same reason: a failed write costs new sessions one skill, and claude
-	// starts normally on a --plugin-dir that isn't there, so a half-done
-	// state can't wedge a launch.
-	pluginDir := ""
-	if *plugin {
-		if d := skills.DefaultPluginDir(); d != "" {
-			if werr := skills.WritePlugin(d); werr == nil {
-				pluginDir = d
-			} else {
-				fmt.Fprintln(os.Stderr, "coop: plugin:", werr)
 			}
 		}
 	}
@@ -348,7 +348,7 @@ func main() {
 	// harmless — a command in that window finds the host's tool, as it
 	// would today.
 	var toolboxCmd func(dir, cmd string) string
-	if tc, err := newToolboxCmd(*configPath); err != nil {
+	if tc, err := newToolboxCmd(*configPath, false); err != nil {
 		fmt.Fprintln(os.Stderr, "coop: toolbox:", err)
 	} else if tc != nil {
 		toolboxCmd = tc
@@ -359,7 +359,9 @@ func main() {
 		globalSettings: globalSettings,
 		pluginDir:      pluginDir,
 		toolboxCmd:     toolboxCmd,
-		settingsFor:    sessionSettingsPath,
+		settingsFor: func(repo, exe string) string {
+			return sessionSettingsPath(repo, exe, pluginDir)
+		},
 	}
 	m := tui.New(tm, splitCmds(*cmds), hubSession, *socket,
 		os.Getenv("TMUX_PANE"), *claudeCmd, launch.command, loadRepos, addRepo, ttl).

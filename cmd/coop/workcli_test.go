@@ -6,9 +6,12 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 
+	"coop/internal/fleet"
+	"coop/internal/hub"
 	"coop/internal/work"
 )
 
@@ -352,5 +355,158 @@ func TestWorkCLILsParkedOrder(t *testing.T) {
 	ia, ib, ic := strings.Index(all, a), strings.Index(all, b), strings.Index(all, c)
 	if !(ib < ia && ia < ic) {
 		t.Fatalf("order wrong:\n%s", all)
+	}
+}
+
+type fleetFake struct {
+	panes   []hub.Pane
+	created []string
+	opts    map[string]string
+}
+
+func (f *fleetFake) ListSessions() ([]hub.Pane, error) { return f.panes, nil }
+func (f *fleetFake) NewSession(name, dir, cmd string, width, height int) error {
+	f.created = append(f.created, name)
+	return nil
+}
+func (f *fleetFake) ActivePane(session string) (string, error) { return "%99", nil }
+func (f *fleetFake) SetPaneOption(pane, name, value string) error {
+	if f.opts == nil {
+		f.opts = map[string]string{}
+	}
+	f.opts[pane+"/"+name] = value
+	return nil
+}
+func (f *fleetFake) UnsetPaneOption(pane, name string) error { return nil }
+func (f *fleetFake) PaneOption(pane, name string) (string, error) {
+	return f.opts[pane+"/"+name], nil
+}
+
+// useFleet installs fake as the tmux behind the fleet verbs and restores the
+// real seams afterwards.
+func useFleet(t *testing.T, fake *fleetFake) {
+	t.Helper()
+	oldTmux, oldOpts, oldSleep := fleetTmux, fleetLaunchOptions, fleetSleep
+	t.Cleanup(func() { fleetTmux, fleetLaunchOptions, fleetSleep = oldTmux, oldOpts, oldSleep })
+	fleetTmux = func() fleet.Tmux { return fake }
+	fleetLaunchOptions = func() fleet.LaunchOptions { return fleet.LaunchOptions{ClaudeCmd: "claude"} }
+	fleetSleep = func(time.Duration) {}
+}
+
+func plannedWorkCard(t *testing.T, repo string) string {
+	t.Helper()
+	slug := strings.TrimSpace(mustWork(t, repo, "add", "Sprocket valve"))
+	dir := strings.TrimSpace(mustWork(t, repo, "path", slug))
+	for _, f := range []string{"spec.md", "plan.md"} {
+		if err := os.WriteFile(filepath.Join(dir, f), []byte("x\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	return slug
+}
+
+func TestWorkCLILaunch(t *testing.T) {
+	repo := newWorkRepo(t)
+	slug := plannedWorkCard(t, repo)
+	fake := &fleetFake{}
+	useFleet(t, fake)
+	out := mustWork(t, repo, "launch", slug)
+	if len(fake.created) != 1 || out != fake.created[0]+"\n" {
+		t.Fatalf("stdout %q, created %v", out, fake.created)
+	}
+}
+
+func TestWorkCLILaunchBusy(t *testing.T) {
+	repo := newWorkRepo(t)
+	slug := plannedWorkCard(t, repo)
+	fake := &fleetFake{panes: []hub.Pane{{
+		Session: "alpha", ID: "%1", Path: repo, Card: slug,
+		Claude: &hub.ClaudeState{Status: "busy"},
+	}}}
+	useFleet(t, fake)
+	code, _, errs := runWork(t, repo, "launch", slug)
+	if code != 1 || !strings.Contains(errs, "is running in alpha") {
+		t.Fatalf("exit %d, stderr %q", code, errs)
+	}
+	if len(fake.created) != 0 {
+		t.Errorf("NewSession called: %v", fake.created)
+	}
+}
+
+func TestWorkCLILaunchArity(t *testing.T) {
+	repo := newWorkRepo(t)
+	useFleet(t, &fleetFake{})
+	if code, _, _ := runWork(t, repo, "launch"); code != 2 {
+		t.Errorf("exit %d, want 2", code)
+	}
+}
+
+func TestWorkCLISessions(t *testing.T) {
+	repo := newWorkRepo(t)
+	at := workClock().Add(-5 * time.Minute)
+	useFleet(t, &fleetFake{panes: []hub.Pane{
+		{Session: "roost", ID: "%0", Hub: true, Path: repo},
+		{Session: "alpha", ID: "%1", Card: "c1", Created: at, Path: repo},
+		{Session: "beta", ID: "%2", Created: at, Path: repo},
+		{Session: "gamma", ID: "%3", Created: at, Path: newWorkRepo(t)},
+	}, opts: map[string]string{"%1/" + fleet.StepMarker: "plan"}})
+	got := mustWork(t, repo, "sessions")
+	want := "alpha\tc1\tplan\tidle\t5m\nbeta\t-\t-\tidle\t5m\n"
+	if got != want {
+		t.Fatalf("sessions = %q, want %q", got, want)
+	}
+}
+
+func TestWorkCLIWatch(t *testing.T) {
+	repo := newWorkRepo(t)
+	slug := strings.TrimSpace(mustWork(t, repo, "add", "Sprocket valve"))
+	dir := strings.TrimSpace(mustWork(t, repo, "path", slug))
+	if err := os.WriteFile(filepath.Join(dir, "spec.md"), []byte("x\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	useFleet(t, &fleetFake{})
+	fleetSleep = func(time.Duration) {
+		if err := os.WriteFile(filepath.Join(dir, "plan.md"), []byte("x\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	want := "stage " + slug + " specced planned\n"
+	if got := mustWork(t, repo, "watch"); got != want {
+		t.Fatalf("watch = %q, want %q", got, want)
+	}
+}
+
+// A second watch on a repo exits at once, saying one is running.
+func TestWorkCLIWatchRunning(t *testing.T) {
+	repo := newWorkRepo(t)
+	dir := strings.TrimSpace(mustWork(t, repo, "round"))
+	f, err := os.OpenFile(filepath.Join(dir, ".watch.lock"), os.O_RDWR|os.O_CREATE, 0o644)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer f.Close()
+	if err := syscall.Flock(int(f.Fd()), syscall.LOCK_EX|syscall.LOCK_NB); err != nil {
+		t.Fatal(err)
+	}
+	useFleet(t, &fleetFake{})
+	fleetSleep = func(time.Duration) { t.Fatal("watch polled while another held the lock") }
+	code, out, errs := runWork(t, repo, "watch")
+	if code != 0 || out != "running\n" {
+		t.Fatalf("exit %d, stdout %q, stderr %q", code, out, errs)
+	}
+}
+
+func TestWorkCLIWatchBadTimeout(t *testing.T) {
+	repo := newWorkRepo(t)
+	useFleet(t, &fleetFake{})
+	if code, _, _ := runWork(t, repo, "watch", "--timeout", "nope"); code != 2 {
+		t.Errorf("exit %d, want 2", code)
+	}
+}
+
+func TestWorkCLIRound(t *testing.T) {
+	repo := newWorkRepo(t)
+	if got, want := mustWork(t, repo, "round"), filepath.Join(repo, ".coop", "commander")+"\n"; got != want {
+		t.Fatalf("round = %q, want %q", got, want)
 	}
 }

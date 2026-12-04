@@ -14,7 +14,7 @@ type AddOptions struct{ Slug, From, After string }
 
 // dockerignoreLines keep the store out of every toolbox image build context,
 // since the context is the .coop directory and the store lives inside it.
-var dockerignoreLines = []string{"work/", "ledger/"}
+var dockerignoreLines = []string{"work/", "ledger/", "commander/"}
 
 // ensureStore brings .coop/.dockerignore up to date, line-wise so an operator's
 // own entries survive and a second call changes nothing.
@@ -255,6 +255,19 @@ func LedgerDir(repo string) (string, error) {
 	return dir, ensureSelfIgnore(dir)
 }
 
+// RoundDir is the repo's machine-local commander directory, created
+// self-ignoring like LedgerDir.
+func RoundDir(repo string) (string, error) {
+	if err := ensureStore(repo); err != nil {
+		return "", err
+	}
+	dir := filepath.Join(repo, ".coop", "commander")
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		return "", err
+	}
+	return dir, ensureSelfIgnore(dir)
+}
+
 type Claim struct {
 	Slug  string   `json:"slug"`
 	Date  string   `json:"date"` // run.md mtime, YYYY-MM-DD
@@ -327,14 +340,16 @@ func Grants() []string {
 	return []string{
 		"coop work add", "coop work ls", "coop work path",
 		"coop work run", "coop work claims", "coop work ledger",
-		"coop work unpark",
+		"coop work unpark", "coop work launch", "coop work sessions",
+		"coop work watch", "coop work round",
 	}
 }
 
 // BareGrants are the Grants verbs legitimately run with no arguments, which
 // hub.BashExactRule renders as exact-match rules beside the wildcard ones.
 func BareGrants() []string {
-	return []string{"coop work ls", "coop work claims", "coop work ledger"}
+	return []string{"coop work ls", "coop work claims", "coop work ledger",
+		"coop work sessions", "coop work watch", "coop work round"}
 }
 
 // ErrRunning refuses removing a card whose run/run.md survives: the run

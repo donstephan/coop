@@ -15,6 +15,7 @@ import (
 
 	"coop/internal/config"
 	"coop/internal/hub"
+	"coop/internal/skills"
 	"coop/internal/toolbox"
 	"coop/internal/work"
 )
@@ -27,7 +28,7 @@ func isToolsCmd(args []string) bool {
 }
 
 func toolsUsage(w io.Writer) {
-	fmt.Fprintln(w, "usage: coop tools <exec|ls|up|stop|prune|rebuild|shell|home|grants> [args]")
+	fmt.Fprintln(w, "usage: coop tools <exec|ls|up|stop|prune|rebuild|shell|home|grants|prepare> [args]")
 }
 
 func runToolsCLI(args []string, stdout, stderr io.Writer) int {
@@ -62,6 +63,17 @@ func runToolsCLI(args []string, stdout, stderr io.Writer) int {
 			return 1
 		}
 		return toolsManage(sub, repo, stdout, stderr)
+	case "prepare":
+		if len(rest) != 1 {
+			fmt.Fprintln(stderr, "usage: coop tools prepare <repo>")
+			return 2
+		}
+		repo, err := toolsRepo(rest)
+		if err != nil {
+			fmt.Fprintln(stderr, "coop tools:", err)
+			return 1
+		}
+		return toolsPrepare(repo)
 	case "home":
 		repo, err := toolsRepo(rest)
 		if err != nil {
@@ -354,7 +366,7 @@ func toolsManage(sub, repo string, stdout, stderr io.Writer) int {
 // directory on its PATH, or nil when the toolbox is off or unusable.
 // Failures here are fail-open by design: no shim directory, an untouched
 // PATH, and coop behaves exactly as it did before the toolbox existed.
-func newToolboxCmd(cfgPath string) (func(dir, cmd string) string, error) {
+func newToolboxCmd(cfgPath string, detach bool) (func(dir, cmd string) string, error) {
 	c, err := config.Load(cfgPath)
 	if err != nil && !os.IsNotExist(err) {
 		return nil, err
@@ -379,18 +391,49 @@ func newToolboxCmd(cfgPath string) (func(dir, cmd string) string, error) {
 		return nil, err
 	}
 	return func(dir, cmd string) string {
-		go func() {
-			// Best-effort: a failed prepare leaves the shim directory
-			// empty and the session on host tools.
-			missing, perr := toolbox.Prepare(e, dir, exe)
-			if perr != nil {
-				appendBuildLog(dir, perr)
-			} else if len(missing) > 0 {
-				appendBuildLog(dir, missingToolsWarning(missing))
-			}
-		}()
+		if detach {
+			// A short-lived CLI would exit before a goroutine finished
+			// the image build, so the build runs in a setsid'd child of
+			// its own. Best-effort, as the goroutine is: a failed spawn
+			// leaves the shim directory empty.
+			_ = prepareSpawn([]string{exe, "tools", "prepare", dir}, hub.JudgeEnv(os.Environ()))
+		} else {
+			go prepareRepo(e, dir, exe)
+		}
 		return toolbox.WithToolbox(cmd, toolbox.ShimDir(dir))
 	}, nil
+}
+
+// prepareSpawn starts the detached `coop tools prepare`; indirected so
+// tests record the argv instead of forking.
+var prepareSpawn = startJudge
+
+// prepareRepo builds the repo's image and writes its shims. Best-effort:
+// a failure leaves the shim directory empty and the session on host
+// tools.
+func prepareRepo(e toolbox.Engine, dir, exe string) {
+	missing, perr := toolbox.Prepare(e, dir, exe)
+	if perr != nil {
+		appendBuildLog(dir, perr)
+	} else if len(missing) > 0 {
+		appendBuildLog(dir, missingToolsWarning(missing))
+	}
+}
+
+// toolsPrepare is `coop tools prepare`: prepareRepo for a process whose
+// only job is to outlive the one that spawned it. Silent, always 0 —
+// failures land in build.log like the goroutine's do.
+func toolsPrepare(repo string) int {
+	e, _, err := toolsSettings()
+	if err != nil {
+		return 0
+	}
+	exe, err := os.Executable()
+	if err != nil {
+		return 0
+	}
+	prepareRepo(e, repo, exe)
+	return 0
 }
 
 // sessionSettingsPath writes the per-repo settings file a session on repo
@@ -408,18 +451,21 @@ func newToolboxCmd(cfgPath string) (func(dir, cmd string) string, error) {
 // grant arriving a session later than the declaration is the right way
 // round, since the alternative is a grant with no shim behind it. The
 // coop work grants follow them unconditionally (see sessionGrants).
-func sessionSettingsPath(repo, exe string) string {
-	return writeSessionSettings(toolbox.SettingsPath(repo), repo, exe)
+//
+// pluginDir is the plugin directory the session may read, "" if the
+// plugin is off.
+func sessionSettingsPath(repo, exe, pluginDir string) string {
+	return writeSessionSettings(toolbox.SettingsPath(repo), repo, exe, pluginDir)
 }
 
 // writeSessionSettings is sessionSettingsPath with the path already
 // resolved. Split out so a test can aim it at a temp dir: SettingsPath
 // comes from the password database, which no environment variable moves.
-func writeSessionSettings(p, repo, exe string) string {
+func writeSessionSettings(p, repo, exe, pluginDir string) string {
 	if p == "" {
 		return ""
 	}
-	if err := hub.WriteSessionSettings(p, exe, sessionGrants(repo), work.BareGrants()...); err != nil {
+	if err := hub.WriteSessionSettings(p, exe, pluginDir, sessionGrants(repo), work.BareGrants()...); err != nil {
 		return "" // fail open: the caller falls back to the global file
 	}
 	return p
@@ -497,8 +543,10 @@ func toolsGrants(repo string, stdout, stderr io.Writer) int {
 	granted := toolbox.Grants(repo)
 	// The toolbox rules, then the coop work ones every launched session
 	// gets — the same sessionGrants and SessionRules the writer uses, so
-	// this cannot list something the injected file does not say.
-	for _, rule := range hub.SessionRules(sessionGrants(repo), work.BareGrants()) {
+	// this cannot list something the injected file does not say. The one
+	// guess is the plugin's read rule, which a hub run with -plugin=false
+	// leaves out.
+	for _, rule := range hub.SessionRules(skills.DefaultPluginDir(), sessionGrants(repo), work.BareGrants()) {
 		fmt.Fprintln(stdout, rule)
 	}
 

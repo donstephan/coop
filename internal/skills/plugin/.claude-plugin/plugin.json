@@ -1,6 +1,6 @@
 {
   "name": "coop",
-  "description": "coop's workflow skills (brainstorm, plan, sdd, tdd, debug, ledger) and toolbox setup (init)",
+  "description": "coop's workflow skills (brainstorm, plan, sdd, tdd, debug, ledger), the commander that dispatches cards to sessions (commander), and toolbox setup (init)",
   "version": "1.0.0",
   "author": {
     "name": "coop"

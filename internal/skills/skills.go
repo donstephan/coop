@@ -113,29 +113,20 @@ func copyTree(root string) error {
 	})
 }
 
-// WithPlugin appends the --plugin-dir and --add-dir flags to claudeCmd,
-// which may carry its own flags ("claude --continue") — ours append
-// after, so the user's command stays intact whatever it already says.
+// WithPlugin appends the --plugin-dir flag to claudeCmd, which may carry
+// its own flags ("claude --continue") — ours append after, so the user's
+// command stays intact whatever it already says.
 //
-// --add-dir is not optional. A session's filesystem scope is its working
-// directory, and the skill's reference file (docs/toolbox.md, the
-// authority its procedure defers to) lives beside the skill under coop's
-// state directory. Without the scope the skill resolves the right
-// absolute path and is refused: verified, and refused for scope rather
-// than for a permission rule, so an allow entry in the injected settings
-// does not substitute. The cost is that a session can also write there,
-// which is worth naming and not worth avoiding — this is the same user on
-// the same machine (a monitored pane's $TMUX already points at coop's
-// socket), and the plugin is regenerated from the binary on every hub
-// launch, so anything written into it is erased rather than trusted. The
-// scope is the plugin directory alone, never its parent, so the claims
-// directory and the audit log stay outside it.
-//
-// --add-dir goes last and must stay last: it is variadic, so a flag
-// appended after it is read as another directory.
+// There is no --add-dir beside it, though the skills do read files in
+// this directory (init's references/toolbox.md, the siblings tdd, debug
+// and brainstorm name) and it is outside a session's working directory.
+// --add-dir stops every launch on claude's trust dialog for the
+// directory and grants write with it; the reads are allowed by
+// hub.ReadDirRule in the injected settings instead. A session launched
+// with -hooks=false gets no settings file and so no rule, and is asked
+// the first time a skill reads one of its own files.
 func WithPlugin(claudeCmd, dir string) string {
-	return claudeCmd + " --plugin-dir " + shellQuote(dir) +
-		" --add-dir " + shellQuote(dir)
+	return claudeCmd + " --plugin-dir " + shellQuote(dir)
 }
 
 func shellQuote(s string) string {

@@ -2,6 +2,7 @@ package main
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"sort"
@@ -9,6 +10,7 @@ import (
 	"strings"
 	"time"
 
+	"coop/internal/fleet"
 	"coop/internal/work"
 )
 
@@ -19,7 +21,7 @@ func isWorkCmd(args []string) bool {
 }
 
 func workUsage(w io.Writer) {
-	fmt.Fprintln(w, "usage: coop work <add|ls|path|done|rm|park|unpark|run|claims|ledger> [args]")
+	fmt.Fprintln(w, "usage: coop work <add|ls|path|done|rm|park|unpark|run|claims|ledger|launch|sessions|watch|round> [args]")
 	fmt.Fprintln(w, "       coop work ledger <add --files a,b [--slug s] summary|ls|close --subject s n...>")
 }
 
@@ -37,6 +39,11 @@ var workFlags = map[string]map[string]bool{
 	"run":    {},
 	"claims": {},
 	"ledger": {},
+
+	"launch":   {},
+	"sessions": {},
+	"watch":    {"timeout": true},
+	"round":    {},
 	// The ledger's subverbs, dispatched as "ledger <sub>".
 	"ledger add":   {"files": true, "slug": true},
 	"ledger ls":    {},
@@ -98,7 +105,7 @@ func runWorkCLI(args []string, cwd string, now func() time.Time, stdout, stderr 
 		return 2
 	}
 	switch verb {
-	case "add", "path", "rm", "park", "unpark", "run":
+	case "add", "path", "rm", "park", "unpark", "run", "launch":
 		ok = len(pos) == 1
 	case "done":
 		ok = len(pos) >= 1
@@ -122,6 +129,18 @@ func runWorkCLI(args []string, cwd string, now func() time.Time, stdout, stderr 
 	if !ok {
 		workUsage(stderr)
 		return 2
+	}
+
+	timeout := 30 * time.Minute
+	if verb == "watch" {
+		if v, set := flags["timeout"]; set {
+			d, err := time.ParseDuration(v)
+			if err != nil {
+				workUsage(stderr)
+				return 2
+			}
+			timeout = d
+		}
 	}
 
 	fail := func(err error) int {
@@ -192,6 +211,49 @@ func runWorkCLI(args []string, cwd string, now func() time.Time, stdout, stderr 
 				fmt.Fprintf(stdout, "  %s\n", p)
 			}
 		}
+	case "launch":
+		name, err := fleet.Launch(fleetTmux(), repo, pos[0], fleetLaunchOptions)
+		var busy *fleet.BusyError
+		if errors.As(err, &busy) {
+			fmt.Fprintf(stderr, "coop work: %s is running in %s\n", pos[0], busy.Session)
+			return 1
+		}
+		if err != nil {
+			return fail(err)
+		}
+		fmt.Fprintln(stdout, name)
+	case "sessions":
+		list, err := fleet.Sessions(fleetTmux(), repo)
+		if err != nil {
+			return fail(err)
+		}
+		for _, s := range list {
+			fmt.Fprintln(stdout, fleet.FormatSession(s, now()))
+		}
+	case "watch":
+		release, err := lockWatch(repo)
+		if errors.Is(err, errWatchRunning) {
+			fmt.Fprintln(stdout, "running")
+			return 0
+		}
+		if err != nil {
+			return fail(err)
+		}
+		defer release()
+		tm := fleetTmux()
+		lines, err := fleet.Watch(func() (fleet.Snapshot, error) { return fleet.Snap(tm, repo) }, fleetSleep, now, timeout)
+		if err != nil {
+			return fail(err)
+		}
+		for _, l := range lines {
+			fmt.Fprintln(stdout, l)
+		}
+	case "round":
+		dir, err := work.RoundDir(repo)
+		if err != nil {
+			return fail(err)
+		}
+		fmt.Fprintln(stdout, dir)
 	case "ledger":
 		dir, err := work.LedgerDir(repo)
 		if err != nil {

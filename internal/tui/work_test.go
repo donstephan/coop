@@ -15,6 +15,7 @@ import (
 	tea "github.com/charmbracelet/bubbletea"
 	"github.com/charmbracelet/lipgloss"
 
+	"coop/internal/fleet"
 	"coop/internal/hub"
 	"coop/internal/work"
 )
@@ -1346,6 +1347,9 @@ func TestLaunchInboxCard(t *testing.T) {
 	if got := f.paneOpts["%7/"+hub.CardMarker]; got != launchSlug {
 		t.Errorf("card tag = %q, want %q", got, launchSlug)
 	}
+	if got := f.paneOpts["%7/"+fleet.StepMarker]; got != "brainstorm" {
+		t.Errorf("step tag = %q, want brainstorm", got)
+	}
 	if m.workMode {
 		t.Error("launch did not leave work mode")
 	}
@@ -1366,8 +1370,8 @@ func TestLaunchPromptByStage(t *testing.T) {
 			t.Errorf("%s: created = %v, want %s%s", stage, f.created, want, launchSlug)
 		}
 	}
-	if got := cardPrompt(work.StageReview, launchSlug); got != "" {
-		t.Errorf("cardPrompt(review) = %q, want none", got)
+	if got := fleet.Prompt(work.StageReview, launchSlug); got != "" {
+		t.Errorf("fleet.Prompt(review) = %q, want none", got)
 	}
 }
 

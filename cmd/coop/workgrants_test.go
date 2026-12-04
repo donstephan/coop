@@ -20,7 +20,7 @@ import (
 func TestSessionSettingsCarryWorkGrants(t *testing.T) {
 	repo := t.TempDir()
 	p := filepath.Join(t.TempDir(), "toolbox", "sprocket-v2-a1b2c3", "settings.json")
-	if got := writeSessionSettings(p, repo, "/usr/local/bin/coop"); got != p {
+	if got := writeSessionSettings(p, repo, "/usr/local/bin/coop", "/home/user/.local/state/coop/plugin"); got != p {
 		t.Fatalf("writeSessionSettings = %q, want %q", got, p)
 	}
 	raw, err := os.ReadFile(p)
@@ -54,10 +54,14 @@ func TestSessionSettingsCarryWorkGrants(t *testing.T) {
 			t.Errorf("missing %q in %v", r, s.Permissions.Allow)
 		}
 	}
+	// And the plugin's own files, which its skills read.
+	if r := "Read(//home/user/.local/state/coop/plugin/**)"; !have[r] {
+		t.Errorf("missing %q in %v", r, s.Permissions.Allow)
+	}
 }
 
 func TestSessionSettingsPathEmptyFallsBack(t *testing.T) {
-	if got := writeSessionSettings("", t.TempDir(), "/usr/local/bin/coop"); got != "" {
+	if got := writeSessionSettings("", t.TempDir(), "/usr/local/bin/coop", ""); got != "" {
 		t.Errorf("writeSessionSettings(\"\") = %q, want \"\"", got)
 	}
 }

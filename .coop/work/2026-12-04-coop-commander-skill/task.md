@@ -1,0 +1,1 @@
+A /coop:commander skill: the human names a set of coop sessions, the commander assigns work-store cards across them, then loops (~5 min) checking which cards finished and asks the human what to schedule next. Aim: keep several sessions fed with work without the human hand-dispatching each card.

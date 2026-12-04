@@ -40,11 +40,9 @@ type launcher struct {
 
 // command wraps base for a session on repo dir.
 //
-// The order is forced, not stylistic. --settings first, then the plugin,
-// because skills.WithPlugin ends in --add-dir, which is variadic: a flag
-// appended after it is read as another directory. The toolbox goes last
-// only because it prefixes (env PATH=…) rather than appends, so it cannot
-// disturb the flags either way.
+// Flags append after base, so a positional prompt or resume flags on it
+// stay ahead of them. The toolbox prefixes (env PATH=…) rather than
+// appends, so it cannot disturb the flags.
 func (l launcher) command(dir, base string) string {
 	cmd := base
 	if l.hooks {
@@ -59,7 +57,7 @@ func (l launcher) command(dir, base string) string {
 		}
 	}
 	if l.pluginDir != "" {
-		cmd = skills.WithPlugin(cmd, l.pluginDir) // --add-dir must stay last
+		cmd = skills.WithPlugin(cmd, l.pluginDir)
 	}
 	if l.toolboxCmd != nil {
 		cmd = l.toolboxCmd(dir, cmd)

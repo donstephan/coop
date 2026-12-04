@@ -19,6 +19,7 @@ import (
 	"github.com/muesli/reflow/wordwrap"
 	"github.com/muesli/reflow/wrap"
 
+	"coop/internal/fleet"
 	"coop/internal/hub"
 	"coop/internal/work"
 )
@@ -1174,7 +1175,7 @@ func (m Model) handleKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		name := hub.NextSessionName(m.sessionNames(), p.Path)
 		m.pendingSession = name
 		return m, m.newSessionCmd(name, p.Path,
-			hub.ForkCommand(m.claudeCmd, p.Claude.SessionID), "")
+			hub.ForkCommand(m.claudeCmd, p.Claude.SessionID), "", "")
 	case "x":
 		if i := m.indexOf(m.selectedID); i >= 0 {
 			m.confirmKill = m.panes[i].Session
@@ -1343,13 +1344,14 @@ func (m Model) sessionNames() []string {
 // session has no client to size it and would default to 80x24, showing
 // tiny in the preview. Best-effort: 0,0 falls back to tmux's default.
 func (m Model) createCmd(name, dir string) tea.Cmd {
-	return m.newSessionCmd(name, dir, m.claudeCmd, "")
+	return m.newSessionCmd(name, dir, m.claudeCmd, "", "")
 }
 
 // newSessionCmd is createCmd with the base claude command supplied, for
 // a duplicate's resume flags or a card's prompt, and the work-store card
-// the session is launched on ("" for none) tagged onto its pane.
-func (m Model) newSessionCmd(name, dir, cmd, card string) tea.Cmd {
+// the session is launched on and its step ("" for none) tagged onto its
+// pane.
+func (m Model) newSessionCmd(name, dir, cmd, card, step string) tea.Cmd {
 	tm, live := m.tmux, m.livePane
 	wrap := m.toolboxCmd
 	return func() tea.Msg {
@@ -1357,15 +1359,8 @@ func (m Model) newSessionCmd(name, dir, cmd, card string) tea.Cmd {
 		if live != "" {
 			w, h, _ = tm.PaneSize(live)
 		}
-		if err := tm.NewSession(name, dir, wrap(dir, cmd), w, h); err != nil {
+		if _, err := fleet.Start(tm, name, dir, wrap(dir, cmd), card, step, w, h); err != nil {
 			return createdMsg{err: err}
-		}
-		if card != "" {
-			// Best-effort: a missed tag costs the card its ● and the
-			// jump back to this session, never the session itself.
-			if id, err := tm.ActivePane(name); err == nil && id != "" {
-				_ = tm.SetPaneOption(id, hub.CardMarker, card)
-			}
 		}
 		return createdMsg{}
 	}

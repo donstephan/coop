@@ -9,14 +9,15 @@ nowhere. Now they are a card, and one command shows them all.
 
 Six skills in the plugin coop already injects — `/coop:brainstorm`,
 `/coop:plan`, `/coop:tdd`, `/coop:sdd`, `/coop:debug` and `/coop:ledger` — run
-the flow over the store, and one small CLI, `coop work`, is the only thing that knows its
+the flow over the store, a seventh, `/coop:commander`, keeps several sessions
+fed with its cards, and one small CLI, `coop work`, is the only thing that knows its
 layout.
 
 ## The store
 
 ```
 .coop/
-  .dockerignore            gains work/ and ledger/ on first use
+  .dockerignore            gains work/, ledger/ and commander/ on first use
   work/<slug>/
     task.md                what and why; optional from:/after: header lines
     spec.md                the design (a project has one; a small change doesn't)
@@ -25,6 +26,7 @@ layout.
     parked.md              date, then why it was put off
     run/                   self-ignoring: run.md progress.md base/ review.md
   ledger/                  self-ignoring: open.md closed.md COMMIT_MSG
+  commander/               self-ignoring: round.md
 ```
 
 A slug is the date plus up to five words of the topic:
@@ -32,7 +34,7 @@ A slug is the date plus up to five words of the topic:
 same day gets `-2`, a third `-3` — capturing never fails on a collision.
 
 **Committed:** `task.md`, `spec.md`, `plan.md`, `done.md`, `parked.md`. **Ignored:** each
-card's `run/` and the whole `ledger/`, by a `.gitignore` containing `*` that
+card's `run/`, the whole `ledger/` and the whole `commander/`, by a `.gitignore` containing `*` that
 `coop work` drops into each directory when it creates it (a `.gitignore` you
 have edited is left alone). The split follows what each file means in another
 checkout. "Implementing" and "needs review" describe *this* working tree and
@@ -41,7 +43,7 @@ checkout shows finished work as still planned; so does "parked", a decision
 about the work rather than about this tree.
 
 `.coop/` is also the toolbox overlay's docker build context, so coop appends
-`work/` and `ledger/` to `.coop/.dockerignore` — line by line, keeping
+`work/`, `ledger/` and `commander/` to `.coop/.dockerignore` — line by line, keeping
 whatever you had there — so no card ever reaches an image build.
 
 ## Stages
@@ -128,6 +130,10 @@ checkout). Outside any repo it says so and creates nothing.
 | `coop work ledger add --files a,b [--slug S] "<summary>"` | Append one entry to `open.md`, stamped with the current time, and print it. Paths are repo-relative; a `\|`, a newline or a control character in any field is an error, as is a `--slug` naming no card. |
 | `coop work ledger ls` | The open entries, numbered from 1, oldest first. |
 | `coop work ledger close --subject S <n>...` | Move the numbered entries to `closed.md`, each followed by `  ↳ S`, and rewrite `open.md` without them. Prints the closed lines, then `finished: <slug>` for each card no entry still open carries. One bad number and nothing is written. |
+| `coop work launch <slug>` | Start a session on the card's next step, exactly as the board's `enter` does ([Launching from a card](#launching-from-a-card)), and print its name. Refused, `coop work: <slug> is running in <session>`, while any session in this repo is open on the card — with one exception: when every such session is idle on `brainstorm` and the card is now specced, the new `plan` session takes the card's tags from them once its own tag has landed (and only from those still idle at that moment). Busy, waiting, idle on `plan` or `sdd` (an idle sdd may be a question asked in chat, not a finished run), and a session with no readable step all refuse — which is also what every session launched by an older coop, with no step recorded, gets. Also refused for a waiting, parked, review or done card — the board's "launch anyway?" has no CLI form. It finds the tmux server the way `coop hook` does, by the socket named in `$TMUX` (`coop` outside tmux). Nothing is written — plugin, settings — until every refusal check has passed, so a refused launch writes nothing. |
+| `coop work sessions` | One line per session of this repo on coop's socket (its start directory is in this repo; sessions in other repos and hubs are left out): name, card slug (`-` for none), step the session was launched for (`brainstorm`, `plan`, `sdd`; `-` for none), `busy`, `waiting` or `idle`, and age (`12m`, `3h`), tab-separated. `done` reads `idle` — nothing is running either way — and nothing here marks a session seen or writes anything. |
+| `coop work watch [--timeout D]` | Block, polling once a second, until something a commander acts on changes, then print one line per change and exit 0: `stage <slug> <old> <new>`, `idle <session> <slug>` (a session on a card went idle) or `ended <session> <slug>` (its pane is gone; one that only lost its card tag to a new launch has not ended). Stages are compared with what it saw at start, so a stage change is not lost to a later one; sessions are compared poll to poll, so idle → busy → idle is seen, and a session tagged after the start is tracked from the poll it first appears in. A session flipping between busy and waiting prints nothing. After `D` (default `30m`) it prints `timeout`. Only this repo's sessions are watched. One watch runs per repo: it creates `.coop/commander/` as `round` does and holds a lock file in it for its lifetime, and a second one prints `running` and exits 0 at once. |
+| `coop work round` | Create the self-ignoring `.coop/commander/` if needed (with its `.gitignore`, and a `commander/` line in `.coop/.dockerignore`); print it. |
 
 Flags go before or after the text, either way round. Errors are one line on
 stderr and exit 1; usage mistakes exit 2.
@@ -158,6 +164,7 @@ single owner of the layout: if it ever moves, the skills don't change.
 | `/coop:tdd [slug]` | the request | the code; a ledger entry | you |
 | `/coop:debug` | the failure, the code | follow-up cards for problems found on the way | `/coop:tdd` for the fix (inside an `sdd` run, the implementer fixes it), or `/coop:brainstorm` when the cause needs a design change |
 | `/coop:ledger [write \| close]` | `ledger/open.md` | `COMMIT_MSG`; `done.md` for finished cards | you, for the commit |
+| `/coop:commander` | the board, `coop work sessions`, `claims` | `commander/round.md`, only when you approve or edit a round | new sessions, through `coop work launch` |
 
 None of them runs a git write command, creates a worktree or a branch. You do
 all git.
@@ -219,6 +226,60 @@ card's run has declared any of the same files. A finished run deletes its
 `run.md`, so a claim that is still there is either live or abandoned, and
 only you can say which — the skill asks rather than clearing it.
 
+### The commander
+
+`/coop:commander` is for when you are the bottleneck between steps: a
+session finished and nobody noticed, or nobody remembered which card came
+next. Run it in a session of its own. It reads the board, `coop work
+sessions` and `claims`, and proposes a **round** — an ordered list of
+cards, the step each gets, and how many may be in flight at once (default
+3, because every run shares one working tree). Specced and planned cards
+are eligible by default; an inbox card only if you put it in, since its
+brainstorm opens a session that waits on you. Waiting and parked cards
+never are. Nothing starts until you approve. The round is then written to
+`round.md` in the directory `coop work round` prints, so it survives
+compaction; it is rewritten only when you approve or edit a round. Which
+card is at which step is never stored — every wake works it out again from
+the cards' stages and `coop work sessions`, whose step column says which
+step each session was launched for.
+
+From then on it fills free slots in order with `coop work launch`, skipping
+a card whose plan names a file another run has claimed. It wakes on
+`coop work watch`, run in the background; every wake — the watch's or the
+`/loop 30m` heartbeat's — **arms the watch first**, then reads the board,
+then launches, so nothing that changes while it works is missed. Only one
+watch runs per repo; arming one while another is live just prints
+`running`. Each wake ends with a
+short report — finished, in flight, **your turn**, next — or one line when
+nothing changed.
+
+- **Plans are reviewed where they were written.** When a plan run finishes
+  the report says "your turn: review plan in `<session>`". You review it
+  there and tell that session to go; `/coop:sdd` runs in the same session,
+  and the commander picks the card up as implementing. It never starts sdd
+  on a plan it launched, and `coop work launch` refuses a second session
+  on any card that has one open, except to hand a finished brainstorm on to
+  plan. A plan awaiting your review holds no slot, so
+  saying go can take it one over the limit, after which it launches
+  nothing until it drops back under.
+- A card already **planned** when you put it in a round counts as reviewed:
+  the commander starts sdd on it in a fresh session.
+- A **brainstorm** holds its slot until its session ends or goes idle at
+  specced or beyond, and the card then goes on to plan if it is still in
+  the round. One that turns into a small change runs `/coop:tdd` with no
+  `run.md`, so `claims` cannot see it; it holds its slot until review and
+  the report flags it as touching unknown files.
+- A worker that goes idle or waiting before its step is done has stopped on
+  you, and is listed under your turn with its session name.
+- A launch refused because a session is open on the card is reported as
+  "your turn: <card> has a session open (<session>)", and the card is
+  skipped that wake; the commander never works around it.
+
+It never types into another session, answers a worker's question, closes a
+session, runs git, or runs `coop work done`, `rm` or `park`. Reviews,
+ledger closes and commits stay yours. When the round runs dry it proposes
+the next one and waits.
+
 ### The ledger and `done`
 
 The skills never edit the ledger's files: `/coop:tdd`, `/coop:sdd` and
@@ -261,8 +322,8 @@ skill that waits on git, and git is yours.
 Every `coop work` verb **except `done`, `rm` and `park`** is pre-granted — one
 `Bash(coop work <verb> *)` rule each — in the settings file coop injects into
 the sessions it launches, so capturing a card never stops a session to ask.
-The verbs that are run with no arguments at all — `ls`, `claims` and
-`ledger` — also get the exact rule (`Bash(coop work ls)`), so a bare call is
+The verbs that are run with no arguments at all — `ls`, `claims`, `ledger`,
+`sessions`, `watch` and `round` — also get the exact rule (`Bash(coop work ls)`), so a bare call is
 covered whether or not Claude Code's matcher lets the wildcard form match zero
 arguments. Neither form has yet been exercised against a live `claude`.
 That is both the per-repo file a toolbox session gets and the
@@ -276,6 +337,32 @@ prompts for the same reason and more: what it deletes is gone unless it was
 committed. `park` prompts because it too takes a card out of every session's
 view — a session that found a card inconvenient must not be able to shelve it
 unasked. `unpark` only brings one back, so it is granted.
+
+**`launch` is granted too, and that one is a decision.** Picking up the next
+card unattended is the commander's whole point, so `launch` cannot stop to
+ask. What bounds it is what it can run: a fixed command — `claude` with the
+next `/coop:*` step — on a card that already exists in the repo, never a
+second session on a card that has one open, except a finished brainstorm
+handed on to plan. `sessions` and a refused launch write nothing; `round` and
+`watch` create the self-ignoring `.coop/commander/` (with its `.gitignore`,
+and a `commander/` line in `.coop/.dockerignore`), and `watch` a lock file in
+it. Because `launch` runs
+unprompted, nothing the calling session controls may choose what it starts:
+it ignores `COOP_CLAUDE_CMD`, `COOP_HOOKS`, `COOP_PLUGIN`, `COOP_CONFIG`,
+`COOP_SOCKET`, `HOME` and `XDG_STATE_HOME`, and resolves the plugin,
+settings, toolbox state and `config.json` under your home from the password
+database — a committed `env` block in a repo's `.claude/settings.json`
+reaches a session's environment, and honouring any of those would let a
+cloned repo pick what the next session runs. Two costs follow:
+
+- A hub started with a non-default `-claude-cmd`, or with
+  `XDG_STATE_HOME` set, is **not mirrored** by sessions `coop work launch`
+  starts: they run plain `claude`, with plugin, settings and shims under
+  `~/.local/state/coop`.
+- The board's `enter` and a `coop work launch` on the same card can
+  **race**: the card's tag is set just after the session is created, so two
+  launches inside that window can both start one. It needs you pressing
+  `enter` on the very card the commander is starting, in the same instant.
 
 The skills run each `coop work` call as its own plain command — never inside
 `$(…)` and never chained with `&&` — because a rule names a command as
@@ -395,8 +482,10 @@ Clicking selects a row in either column.
 
 The new session is named `<repo>-<card without date>`, starts in the repo
 root, and is tagged with the card in a tmux pane option, `@coop_card`, which
-is what the board's `●` reads; anyone on the socket can write it, so the
-worst a forged value does is a wrong `●`. Under `-plugin=false` launch still
+is what the board's `●` reads, and with the step it was launched for in
+`@coop_step`, which `coop work sessions` prints; anyone on the socket can
+write either, so the worst a forged value does is a wrong `●` or a wrong
+step. Under `-plugin=false` launch still
 starts the session, but it has no `/coop:*` skills, so the slash command it
 opens with does nothing useful.
 
@@ -423,7 +512,7 @@ they are. Nothing migrates them; they are history.
 **Sessions started outside coop get no `/coop:*` skills.** The plugin is
 handed to each session with `--plugin-dir` when coop launches it, exactly like
 `/coop:init`, so a `claude` you start yourself does not see it. `-plugin=false`
-(`COOP_PLUGIN=0`) turns all seven off for coop's sessions too.
+(`COOP_PLUGIN=0`) turns all eight off for coop's sessions too.
 
 ## Credits
 

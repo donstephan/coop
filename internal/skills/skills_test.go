@@ -220,23 +220,20 @@ func TestWithPlugin(t *testing.T) {
 			name: "plain",
 			cmd:  "claude",
 			dir:  "/home/user/.local/state/coop/plugin",
-			want: "claude --plugin-dir '/home/user/.local/state/coop/plugin'" +
-				" --add-dir '/home/user/.local/state/coop/plugin'",
+			want: "claude --plugin-dir '/home/user/.local/state/coop/plugin'",
 		},
 		{
 			// The user's own flags must survive — ours append after.
 			name: "existing flags",
 			cmd:  "claude --continue",
 			dir:  "/home/user/.local/state/coop/plugin",
-			want: "claude --continue --plugin-dir '/home/user/.local/state/coop/plugin'" +
-				" --add-dir '/home/user/.local/state/coop/plugin'",
+			want: "claude --continue --plugin-dir '/home/user/.local/state/coop/plugin'",
 		},
 		{
 			name: "quote in path",
 			cmd:  "claude",
 			dir:  "/home/user/it's/plugin",
-			want: `claude --plugin-dir '/home/user/it'\''s/plugin'` +
-				` --add-dir '/home/user/it'\''s/plugin'`,
+			want: `claude --plugin-dir '/home/user/it'\''s/plugin'`,
 		},
 	}
 	for _, tt := range tests {
@@ -248,23 +245,12 @@ func TestWithPlugin(t *testing.T) {
 	}
 }
 
-// --add-dir is variadic: a flag appended after it is swallowed as another
-// directory, so it has to be the last thing on the command.
-func TestWithPluginKeepsAddDirLast(t *testing.T) {
-	got := WithPlugin("claude", "/state/coop/plugin")
-	fields := strings.Fields(got)
-	if len(fields) < 2 || fields[len(fields)-2] != "--add-dir" {
-		t.Errorf("--add-dir is not the final flag: %q", got)
-	}
-}
-
-// The scope granted is the plugin directory alone. Widening it to the
-// parent would hand a monitored session the claims directory and the
-// audit log — the record that exists to survive a judge misfiring.
-func TestWithPluginScopesToPluginDirOnly(t *testing.T) {
-	got := WithPlugin("claude", "/home/user/.local/state/coop/plugin")
-	if strings.Contains(got, "'/home/user/.local/state/coop'") {
-		t.Errorf("scope widened past the plugin directory: %q", got)
+// No --add-dir: it makes claude stop every launch on a trust dialog for
+// the plugin directory. The skills' reads of their own files are granted
+// by hub.ReadDirRule in the injected settings instead.
+func TestWithPluginAddsNoDirectory(t *testing.T) {
+	if got := WithPlugin("claude", "/home/user/.local/state/coop/plugin"); strings.Contains(got, "--add-dir") {
+		t.Errorf("--add-dir is back: %q", got)
 	}
 }
 
