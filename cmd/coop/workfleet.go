@@ -17,7 +17,8 @@ import (
 
 // cliLauncher is the launcher for `coop work launch`, which runs inside a
 // session's pane. Its paths come from home, the password database's, and
-// nothing here reads the environment: the pane's environment is the
+// nothing here reads the environment — the per-repo settings file and
+// the toolbox's shim directory included: the pane's environment is the
 // session's to set (an env block in a repo's .claude/settings.json is
 // enough), and a launch that honoured XDG_STATE_HOME would let a repo
 // point the next session's plugin and settings at files of its own.
@@ -40,7 +41,7 @@ func cliLauncher(home, exe string, toolboxCmd func(dir, cmd string) string) laun
 		pluginDir:      pluginDir,
 		toolboxCmd:     toolboxCmd,
 		settingsFor: func(repo, exe string) string {
-			return sessionSettingsPath(repo, exe, pluginDir)
+			return sessionSettingsPath(home, repo, exe, pluginDir)
 		},
 	}
 }
@@ -54,10 +55,22 @@ func cliConfigPath(home string) string {
 var (
 	fleetTmux          = func() fleet.Tmux { return &hub.ExecTmux{Socket: hookSocket(os.Getenv("TMUX"))} }
 	fleetLaunchOptions = realFleetLaunchOptions
+	fleetHome          = passwdHome
 	fleetSleep         = time.Sleep
 )
 
-// realFleetLaunchOptions resolves home from the password database and the
+// passwdHome is the password database's home, falling back to $HOME only
+// when there is no entry: the resolution toolbox and hub use for the
+// paths a monitored session must not be able to move.
+func passwdHome() string {
+	if u, err := user.Current(); err == nil && u.HomeDir != "" {
+		return u.HomeDir
+	}
+	home, _ := os.UserHomeDir()
+	return home
+}
+
+// realFleetLaunchOptions resolves home through fleetHome and the
 // claude command to plain "claude": nothing the calling session's
 // environment says may choose what a launch runs. It writes the plugin and
 // settings files, so only fleet.Launch calls it, and only once a launch has
@@ -66,18 +79,12 @@ var (
 // .coop/.dockerignore) and watch its lock in it; sessions and a refused
 // launch write nothing.
 func realFleetLaunchOptions() fleet.LaunchOptions {
-	home := ""
-	if u, err := user.Current(); err == nil {
-		home = u.HomeDir
-	}
-	if home == "" {
-		home, _ = os.UserHomeDir()
-	}
+	home := fleetHome()
 	exe, err := os.Executable()
 	if err != nil {
 		exe = ""
 	}
-	tb, err := newToolboxCmd(cliConfigPath(home), true)
+	tb, err := newToolboxCmd(home, cliConfigPath(home), true)
 	if err != nil {
 		tb = nil
 	}

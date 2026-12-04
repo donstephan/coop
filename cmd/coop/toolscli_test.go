@@ -26,7 +26,7 @@ func TestNewToolboxCmdRejectsBadIdle(t *testing.T) {
 	// Caught at generation, where the answer is still "no shims and an
 	// untouched PATH". Left to the first exec it would be every shimmed
 	// command in every live session failing on one bad line.
-	fn, err := newToolboxCmd(writeConfig(t, `{"toolbox":{"idle_timeout":"soon"}}`), false)
+	fn, err := newToolboxCmd(t.TempDir(), writeConfig(t, `{"toolbox":{"idle_timeout":"soon"}}`), false)
 	if err == nil {
 		t.Fatal("an unparseable idle_timeout must fail generation")
 	}
@@ -36,7 +36,7 @@ func TestNewToolboxCmdRejectsBadIdle(t *testing.T) {
 }
 
 func TestNewToolboxCmdDisabled(t *testing.T) {
-	fn, err := newToolboxCmd(writeConfig(t, `{"toolbox":{"enabled":false}}`), false)
+	fn, err := newToolboxCmd(t.TempDir(), writeConfig(t, `{"toolbox":{"enabled":false}}`), false)
 	if err != nil {
 		t.Fatalf("disabled toolbox should not error: %v", err)
 	}
@@ -313,7 +313,7 @@ func TestNewToolboxCmdDetach(t *testing.T) {
 	old := prepareSpawn
 	prepareSpawn = func(argv, env []string) error { got = argv; return nil }
 	t.Cleanup(func() { prepareSpawn = old })
-	fn, err := newToolboxCmd(writeConfig(t, `{}`), true)
+	fn, err := newToolboxCmd(t.TempDir(), writeConfig(t, `{}`), true)
 	if err != nil || fn == nil {
 		t.Fatalf("fn=%v err=%v", fn != nil, err)
 	}
@@ -325,7 +325,25 @@ func TestNewToolboxCmdDetach(t *testing.T) {
 	}
 }
 
+// The repo becomes a slug, a container name and a bind mount, so a
+// relative one must reach prepare already absolute.
 func TestToolsPrepareResolvesRepo(t *testing.T) {
+	dir := t.TempDir()
+	t.Chdir(dir)
+	var got string
+	old := toolsPrepareRun
+	toolsPrepareRun = func(repo string) int { got = repo; return 0 }
+	t.Cleanup(func() { toolsPrepareRun = old })
+	var out, errb bytes.Buffer
+	if code := runToolsCLI([]string{"tools", "prepare", "."}, &out, &errb); code != 0 {
+		t.Fatalf("code = %d (stderr %q)", code, errb.String())
+	}
+	if got != dir {
+		t.Fatalf("prepare got %q, want %q", got, dir)
+	}
+}
+
+func TestToolsPrepareNeedsRepo(t *testing.T) {
 	var out, errb bytes.Buffer
 	if code := runToolsCLI([]string{"tools", "prepare"}, &out, &errb); code != 2 {
 		t.Fatalf("code = %d, want 2 (stderr %q)", code, errb.String())

@@ -73,7 +73,7 @@ func runToolsCLI(args []string, stdout, stderr io.Writer) int {
 			fmt.Fprintln(stderr, "coop tools:", err)
 			return 1
 		}
-		return toolsPrepare(repo)
+		return toolsPrepareRun(repo)
 	case "home":
 		repo, err := toolsRepo(rest)
 		if err != nil {
@@ -363,10 +363,11 @@ func toolsManage(sub, repo string, stdout, stderr io.Writer) int {
 }
 
 // newToolboxCmd returns the function that puts a new session's shim
-// directory on its PATH, or nil when the toolbox is off or unusable.
+// directory on its PATH, or nil when the toolbox is off or unusable. The
+// shim directory is resolved under home.
 // Failures here are fail-open by design: no shim directory, an untouched
 // PATH, and coop behaves exactly as it did before the toolbox existed.
-func newToolboxCmd(cfgPath string, detach bool) (func(dir, cmd string) string, error) {
+func newToolboxCmd(home, cfgPath string, detach bool) (func(dir, cmd string) string, error) {
 	c, err := config.Load(cfgPath)
 	if err != nil && !os.IsNotExist(err) {
 		return nil, err
@@ -400,7 +401,7 @@ func newToolboxCmd(cfgPath string, detach bool) (func(dir, cmd string) string, e
 		} else {
 			go prepareRepo(e, dir, exe)
 		}
-		return toolbox.WithToolbox(cmd, toolbox.ShimDir(dir))
+		return toolbox.WithToolbox(cmd, toolbox.ShimDirIn(home, dir))
 	}, nil
 }
 
@@ -419,6 +420,10 @@ func prepareRepo(e toolbox.Engine, dir, exe string) {
 		appendBuildLog(dir, missingToolsWarning(missing))
 	}
 }
+
+// toolsPrepareRun is the prepare verb's body; indirected so a test can see
+// the repo it was handed without building an image.
+var toolsPrepareRun = toolsPrepare
 
 // toolsPrepare is `coop tools prepare`: prepareRepo for a process whose
 // only job is to outlive the one that spawned it. Silent, always 0 —
@@ -453,19 +458,19 @@ func toolsPrepare(repo string) int {
 // coop work grants follow them unconditionally (see sessionGrants).
 //
 // pluginDir is the plugin directory the session may read, "" if the
-// plugin is off.
-func sessionSettingsPath(repo, exe, pluginDir string) string {
-	return writeSessionSettings(toolbox.SettingsPath(repo), repo, exe, pluginDir)
+// plugin is off. Both the file and the shims its grants are derived from
+// are resolved under home.
+func sessionSettingsPath(home, repo, exe, pluginDir string) string {
+	return writeSessionSettings(toolbox.SettingsPathIn(home, repo), home, repo, exe, pluginDir)
 }
 
 // writeSessionSettings is sessionSettingsPath with the path already
-// resolved. Split out so a test can aim it at a temp dir: SettingsPath
-// comes from the password database, which no environment variable moves.
-func writeSessionSettings(p, repo, exe, pluginDir string) string {
+// resolved. Split out so a test can aim it at a temp dir.
+func writeSessionSettings(p, home, repo, exe, pluginDir string) string {
 	if p == "" {
 		return ""
 	}
-	if err := hub.WriteSessionSettings(p, exe, pluginDir, sessionGrants(repo), work.BareGrants()...); err != nil {
+	if err := hub.WriteSessionSettings(p, exe, pluginDir, sessionGrants(home, repo), work.BareGrants()...); err != nil {
 		return "" // fail open: the caller falls back to the global file
 	}
 	return p
@@ -476,8 +481,8 @@ func writeSessionSettings(p, repo, exe, pluginDir string) string {
 // need no shim and no declaration — coop is the binary writing the file —
 // so they are the same for every repo, and the global hooks-settings.json
 // carries them too, for sessions this file is never written for.
-func sessionGrants(repo string) []string {
-	return append(toolbox.Grants(repo), work.Grants()...)
+func sessionGrants(home, repo string) []string {
+	return append(toolbox.GrantsIn(home, repo), work.Grants()...)
 }
 
 // appendBuildLog records a failed prepare. The TUI has no room for a
@@ -546,7 +551,7 @@ func toolsGrants(repo string, stdout, stderr io.Writer) int {
 	// this cannot list something the injected file does not say. The one
 	// guess is the plugin's read rule, which a hub run with -plugin=false
 	// leaves out.
-	for _, rule := range hub.SessionRules(skills.DefaultPluginDir(), sessionGrants(repo), work.BareGrants()) {
+	for _, rule := range hub.SessionRules(skills.DefaultPluginDir(), sessionGrants(passwdHome(), repo), work.BareGrants()) {
 		fmt.Fprintln(stdout, rule)
 	}
 

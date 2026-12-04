@@ -120,3 +120,34 @@ func TestSettingsPathWithoutHome(t *testing.T) {
 		t.Errorf("SettingsPath = %q, want empty when home is unknown", got)
 	}
 }
+
+// The In variants resolve under the home they are given, never the
+// package's own: cmd/coop's launch passes its home down, and a test of it
+// must not write into the real state tree.
+func TestPathsInGivenHome(t *testing.T) {
+	repo := grantFixture(t, `{"commands":{"go":{"allow":true}}}`, "go")
+	other := t.TempDir()
+	shims := filepath.Join(other, ".local/state/coop/toolbox", Slug(repo), "bin")
+	if got := ShimDirIn(other, repo); got != shims {
+		t.Errorf("ShimDirIn = %q, want %q", got, shims)
+	}
+	if got, want := SettingsPathIn(other, repo), filepath.Join(filepath.Dir(shims), "settings.json"); got != want {
+		t.Errorf("SettingsPathIn = %q, want %q", got, want)
+	}
+	// The shim exists only under the fixture's home, so other has none.
+	if got := GrantsIn(other, repo); len(got) != 0 {
+		t.Errorf("GrantsIn(other) = %v, want none", got)
+	}
+	if err := os.MkdirAll(shims, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(shims, "go"), []byte("#!/bin/sh\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if got, want := GrantsIn(other, repo), []string{"go"}; !slices.Equal(got, want) {
+		t.Errorf("GrantsIn(other) = %v, want %v", got, want)
+	}
+	if ShimDirIn("", repo) != "" || SettingsPathIn("", repo) != "" || GrantsIn("", repo) != nil {
+		t.Error("an unknown home must resolve to nothing")
+	}
+}

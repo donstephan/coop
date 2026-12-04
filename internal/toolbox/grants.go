@@ -18,7 +18,12 @@ import (
 // reach exactly the sessions coop launched, which are exactly the
 // sessions that have the shims the grant assumes.
 func SettingsPath(repo string) string {
-	if r := repoRoot(repo); r != "" {
+	return SettingsPathIn(userHome(), repo)
+}
+
+// SettingsPathIn is SettingsPath under a home the caller resolved.
+func SettingsPathIn(home, repo string) string {
+	if r := repoRootIn(home, repo); r != "" {
 		return filepath.Join(r, "settings.json")
 	}
 	return ""
@@ -45,7 +50,12 @@ func SettingsPath(repo string) string {
 // "write no grants", which is the safe direction and the behaviour of
 // every coop before this existed.
 func Grants(repo string) []string {
-	dir := ShimDir(repo)
+	return GrantsIn(userHome(), repo)
+}
+
+// GrantsIn is Grants against the shims under a home the caller resolved.
+func GrantsIn(home, repo string) []string {
+	dir := ShimDirIn(home, repo)
 	if dir == "" {
 		return nil
 	}

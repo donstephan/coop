@@ -61,7 +61,10 @@ func Slug(repo string) string {
 
 // StateRoot is ~/.local/state/coop/toolbox ("" if home is unknown).
 func StateRoot() string {
-	home := userHome()
+	return stateRootIn(userHome())
+}
+
+func stateRootIn(home string) string {
 	if home == "" {
 		return ""
 	}
@@ -69,7 +72,11 @@ func StateRoot() string {
 }
 
 func repoRoot(repo string) string {
-	root := StateRoot()
+	return repoRootIn(userHome(), repo)
+}
+
+func repoRootIn(home, repo string) string {
+	root := stateRootIn(home)
 	if root == "" {
 		return ""
 	}
@@ -79,7 +86,13 @@ func repoRoot(repo string) string {
 // ShimDir holds the generated shims for one repo. It is prepended to the
 // session's PATH.
 func ShimDir(repo string) string {
-	if r := repoRoot(repo); r != "" {
+	return ShimDirIn(userHome(), repo)
+}
+
+// ShimDirIn is ShimDir under a home the caller resolved, for a caller
+// that already holds the password database's home and passes it down.
+func ShimDirIn(home, repo string) string {
+	if r := repoRootIn(home, repo); r != "" {
 		return filepath.Join(r, "bin")
 	}
 	return ""

@@ -14,13 +14,12 @@ import (
 
 // Capture must never prompt, so every coop work verb but done rides in the
 // per-repo settings file beside the toolbox grants. The file is aimed at a
-// temp dir through writeSessionSettings rather than sessionSettingsPath,
-// whose path comes from the password database and so cannot be redirected
-// away from the real state directory by any environment variable.
+// temp dir through writeSessionSettings rather than sessionSettingsPath, so
+// the test names the exact path it reads back.
 func TestSessionSettingsCarryWorkGrants(t *testing.T) {
 	repo := t.TempDir()
 	p := filepath.Join(t.TempDir(), "toolbox", "sprocket-v2-a1b2c3", "settings.json")
-	if got := writeSessionSettings(p, repo, "/usr/local/bin/coop", "/home/user/.local/state/coop/plugin"); got != p {
+	if got := writeSessionSettings(p, t.TempDir(), repo, "/usr/local/bin/coop", "/home/user/.local/state/coop/plugin"); got != p {
 		t.Fatalf("writeSessionSettings = %q, want %q", got, p)
 	}
 	raw, err := os.ReadFile(p)
@@ -61,7 +60,7 @@ func TestSessionSettingsCarryWorkGrants(t *testing.T) {
 }
 
 func TestSessionSettingsPathEmptyFallsBack(t *testing.T) {
-	if got := writeSessionSettings("", t.TempDir(), "/usr/local/bin/coop", ""); got != "" {
+	if got := writeSessionSettings("", t.TempDir(), t.TempDir(), "/usr/local/bin/coop", ""); got != "" {
 		t.Errorf("writeSessionSettings(\"\") = %q, want \"\"", got)
 	}
 }
@@ -69,7 +68,7 @@ func TestSessionSettingsPathEmptyFallsBack(t *testing.T) {
 func TestSessionGrantsOrder(t *testing.T) {
 	// A repo coop has never prepared has no shim directory, so the toolbox
 	// contributes nothing and the work grants are the whole list.
-	if got := sessionGrants(t.TempDir()); !reflect.DeepEqual(got, work.Grants()) {
+	if got := sessionGrants(t.TempDir(), t.TempDir()); !reflect.DeepEqual(got, work.Grants()) {
 		t.Errorf("sessionGrants = %v, want %v", got, work.Grants())
 	}
 }

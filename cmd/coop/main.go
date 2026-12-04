@@ -348,7 +348,7 @@ func main() {
 	// harmless — a command in that window finds the host's tool, as it
 	// would today.
 	var toolboxCmd func(dir, cmd string) string
-	if tc, err := newToolboxCmd(*configPath, false); err != nil {
+	if tc, err := newToolboxCmd(passwdHome(), *configPath, false); err != nil {
 		fmt.Fprintln(os.Stderr, "coop: toolbox:", err)
 	} else if tc != nil {
 		toolboxCmd = tc
@@ -360,7 +360,7 @@ func main() {
 		pluginDir:      pluginDir,
 		toolboxCmd:     toolboxCmd,
 		settingsFor: func(repo, exe string) string {
-			return sessionSettingsPath(repo, exe, pluginDir)
+			return sessionSettingsPath(passwdHome(), repo, exe, pluginDir)
 		},
 	}
 	m := tui.New(tm, splitCmds(*cmds), hubSession, *socket,
