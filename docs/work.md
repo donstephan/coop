@@ -130,7 +130,7 @@ checkout). Outside any repo it says so and creates nothing.
 | `coop work ledger add --files a,b [--slug S] "<summary>"` | Append one entry to `open.md`, stamped with the current time, and print it. Paths are repo-relative; a `\|`, a newline or a control character in any field is an error, as is a `--slug` naming no card. |
 | `coop work ledger ls` | The open entries, numbered from 1, oldest first. |
 | `coop work ledger close --subject S <n>...` | Move the numbered entries to `closed.md`, each followed by `  ↳ S`, and rewrite `open.md` without them. Prints the closed lines, then `finished: <slug>` for each card no entry still open carries. One bad number and nothing is written. |
-| `coop work launch <slug>` | Start a session on the card's next step, exactly as the board's `enter` does ([Launching from a card](#launching-from-a-card)), and print its name. Refused, `coop work: <slug> is running in <session>`, while any session in this repo is open on the card — with one exception: when every such session is idle on `brainstorm` and the card is now specced, the new `plan` session takes the card's tags from them once its own tag has landed (and only from those still idle at that moment). Busy, waiting, idle on `plan` or `sdd` (an idle sdd may be a question asked in chat, not a finished run), and a session with no readable step all refuse — which is also what every session launched by an older coop, with no step recorded, gets. Also refused for a waiting, parked, review or done card — the board's "launch anyway?" has no CLI form. It finds the tmux server the way `coop hook` does, by the socket named in `$TMUX` (`coop` outside tmux). Nothing is written — plugin, settings — until every refusal check has passed, so a refused launch writes nothing. |
+| `coop work launch <slug>` | Start a session on the card's next step, exactly as the board's `enter` does ([Launching from a card](#launching-from-a-card)), and print its name. Refused, `coop work: <slug> is running in <session>`, while any session in this repo is open on the card, whatever its status or step: an idle session is not proof its step finished (a brainstorm writes `spec.md` before you approve it, and an idle sdd may be a question asked in chat), so a card with a session open advances in that session or after you close it. Also refused for a waiting, parked, review or done card — the board's "launch anyway?" has no CLI form. It finds the tmux server the way `coop hook` does, by the socket named in `$TMUX` (`coop` outside tmux). Nothing is written — plugin, settings — until every refusal check has passed, so a refused launch writes nothing. |
 | `coop work sessions` | One line per session of this repo on coop's socket (its start directory is in this repo; sessions in other repos and hubs are left out): name, card slug (`-` for none), step the session was launched for (`brainstorm`, `plan`, `sdd`; `-` for none), `busy`, `waiting` or `idle`, and age (`12m`, `3h`), tab-separated. `done` reads `idle` — nothing is running either way — and nothing here marks a session seen or writes anything. |
 | `coop work watch [--timeout D]` | Block, polling once a second, until something a commander acts on changes, then print one line per change and exit 0: `stage <slug> <old> <new>`, `idle <session> <slug>` (a session on a card went idle) or `ended <session> <slug>` (its pane is gone; one that only lost its card tag to a new launch has not ended). Stages are compared with what it saw at start, so a stage change is not lost to a later one; sessions are compared poll to poll, so idle → busy → idle is seen, and a session tagged after the start is tracked from the poll it first appears in. A session flipping between busy and waiting prints nothing. After `D` (default `30m`) it prints `timeout`. Only this repo's sessions are watched. One watch runs per repo: it creates `.coop/commander/` as `round` does and holds a lock file in it for its lifetime, and a second one prints `running` and exits 0 at once. |
 | `coop work round` | Create the self-ignoring `.coop/commander/` if needed (with its `.gitignore`, and a `commander/` line in `.coop/.dockerignore`); print it. |
@@ -259,15 +259,17 @@ nothing changed.
   there and tell that session to go; `/coop:sdd` runs in the same session,
   and the commander picks the card up as implementing. It never starts sdd
   on a plan it launched, and `coop work launch` refuses a second session
-  on any card that has one open, except to hand a finished brainstorm on to
-  plan. A plan awaiting your review holds no slot, so
+  on any card that has one open. A plan awaiting your review holds no slot, so
   saying go can take it one over the limit, after which it launches
   nothing until it drops back under.
 - A card already **planned** when you put it in a round counts as reviewed:
   the commander starts sdd on it in a fresh session.
-- A **brainstorm** holds its slot until its session ends or goes idle at
-  specced or beyond, and the card then goes on to plan if it is still in
-  the round. One that turns into a small change runs `/coop:tdd` with no
+- A **brainstorm** session carries its card on to the plan itself once you
+  approve the design; the commander never starts a plan session beside it.
+  Idle at inbox or specced it is waiting on you and holds its slot; idle
+  at planned it is a plan awaiting review, as above. A specced card whose
+  brainstorm session you closed is picked up for plan like any other. One
+  that turns into a small change runs `/coop:tdd` with no
   `run.md`, so `claims` cannot see it; it holds its slot until review and
   the report flags it as touching unknown files.
 - A worker that goes idle or waiting before its step is done has stopped on
@@ -278,8 +280,18 @@ nothing changed.
 
 It never types into another session, answers a worker's question, closes a
 session, runs git, or runs `coop work done`, `rm` or `park`. Reviews,
-ledger closes and commits stay yours. When the round runs dry it proposes
-the next one and waits.
+ledger closes and commits stay yours.
+
+**Refill.** A round usually runs out of cards to launch while something is
+still in flight — two quick cards finish beside one long one. As soon as a
+slot is free and nothing in the round can be launched, the report ends by
+offering the eligible cards that are not in the round yet, each with its
+step: `2 slots free, round has nothing to launch — add <slug> (sdd)?`.
+Nothing launches on the offer. Your yes, or your own pick, adds them to
+`round.md` and they start on the next wake; adding a planned card is its
+approval for sdd, as it is when a round starts. It asks again only when the
+cards it would offer change, and with every slot free the offer is simply
+the next round.
 
 ### The ledger and `done`
 
@@ -344,8 +356,7 @@ unasked. `unpark` only brings one back, so it is granted.
 card unattended is the commander's whole point, so `launch` cannot stop to
 ask. What bounds it is what it can run: a fixed command — `claude` with the
 next `/coop:*` step — on a card that already exists in the repo, never a
-second session on a card that has one open, except a finished brainstorm
-handed on to plan. `sessions` and a refused launch write nothing; `round` and
+second session on a card that has one open. `sessions` and a refused launch write nothing; `round` and
 `watch` create the self-ignoring `.coop/commander/` (with its `.gitignore`,
 and a `commander/` line in `.coop/.dockerignore`), and `watch` a lock file in
 it. Because `launch` runs

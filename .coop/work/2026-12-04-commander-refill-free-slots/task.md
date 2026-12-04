@@ -1,0 +1,1 @@
+Commander leaves slots idle when the round runs out of cards to launch while one long card is still in flight: End of round only proposes more when nothing is left AND nothing is in flight. It should offer to refill free slots as soon as the round has nothing launchable, so finishing two quick cards beside a long one does not leave capacity unused.

@@ -43,11 +43,10 @@ plain command.
   (inbox → `/coop:brainstorm`, specced → `/coop:plan`, planned or
   implementing → `/coop:sdd`) and prints its name. When a session is
   already open on the card it refuses (`<slug> is running in <session>` on
-  stderr) — every time but one: an idle session whose step is `brainstorm`,
-  on a card now specced, is handed over to the new `plan` session. Busy,
-  waiting, idle on `plan` or `sdd`, a session with no step: all refuse, so
-  you never need to guess whether a session is finished. It also refuses
-  when the card is waiting, parked, in review or done.
+  stderr) — every time, idle or not, so you never need to guess whether a
+  session is finished. A card with a session open advances in that session
+  or after your partner closes it. It also refuses when the card is
+  waiting, parked, in review or done.
 - `coop work watch` — blocks until something you act on changes, then
   prints one line per change and exits (see Waking). Only one runs per
   repo: if one is already live, it prints `running` and exits at once.
@@ -162,10 +161,16 @@ too, leave it to the heartbeat rather than retrying.
      round step is `plan` or `brainstorm` and is now planned is your
      partner's until it shows up implementing. Planned with no session on
      the card → "your turn: plan ready, its session has ended".
-   - **Session on `brainstorm`:** holds a slot until its session ends or
-     goes idle with the card specced or beyond. A card that reaches specced
-     and is still in the round goes on to plan: launch it again when its
-     turn comes, and its new session's step column then reads `plan`. A
+   - **Session on `brainstorm`:** the step column keeps reading
+     `brainstorm` for the session's whole life, so go by the card's stage.
+     Idle at inbox or specced, it has stopped on your partner (a spec is
+     written before they approve it): "your turn" with its session name,
+     and it keeps its slot. **You never launch plan on a card whose
+     brainstorm session is open** — once the design is approved that
+     session writes the plan itself. Idle with the card planned, it is a
+     finished plan like any other: "your turn: review plan in `<session>`",
+     no slot held. Specced or planned with no session on the card, it is
+     an ordinary round card again. A
      brainstorm that becomes a small change runs `/coop:tdd` in the same
      session with no `run.md`, so `claims` cannot see what it touches —
      keep its slot held until the card reaches review, and flag it as
@@ -174,7 +179,7 @@ too, leave it to the heartbeat rather than retrying.
      moves to implementing as soon as the run begins.
    - **Stopped on your partner:** a session idle or waiting before its
      step's stage is reached (a plan session idle at specced, a brainstorm
-     idle at inbox, an sdd session idle at implementing because it asked
+     idle at inbox or specced, an sdd session idle at implementing because it asked
      its question in chat, which reads idle rather than waiting) has
      stopped on a question. It goes in "your turn" with its session name,
      not under finished, and keeps its slot. `coop work launch` refuses a
@@ -197,7 +202,9 @@ too, leave it to the heartbeat rather than retrying.
    <session>`, report "your turn: <card> has a session open (<session>)"
    and skip the card this wake — never try to work around it. Any other
    refusal: report its line and move on to the next card.
-6. Report.
+6. If in flight is under the limit and the round has nothing left you
+   could launch, work out a **Refill** (below) for the report.
+7. Report.
 
 ## Report
 
@@ -210,18 +217,46 @@ commander · 14:05 · running 2/3
   ▶ toolbox-gc         planning
   ! arbiter-log        waiting on you (session coop-arbiter-log)
   next: arbiter-log-rotate (after toolbox-gc: waiting)
-  round empty after next — propose another?
+  2 slots free, round has nothing to launch — add nav-wrap (sdd), judge-cap (plan)?
 ```
 
 `✓` finished, `▶` in flight, `!` your turn, then what comes next. A wake
 where nothing changed says one line or nothing, so your context does not
 fill up over a day.
 
-## End of round
+## Refill
 
-When nothing in the round is left to launch and nothing is in flight,
-propose the next round from `coop work ls` and wait for approval, then
-write `round.md` as in Start.
+A round runs out of cards to launch long before its last card finishes, and
+a slot left empty beside one long run is the idleness you are here to
+prevent. So you offer more as soon as a slot is free, not once everything
+has stopped.
+
+**When:** at the end of a wake's slot filling, in flight is under the limit
+and no round card can be launched. A round card that is waiting on another
+card, stopped on your partner, awaiting their plan review or skipped for a
+file overlap is not launchable, so it does not hold the offer back. With
+every slot free this is simply the next round.
+
+**What:** the eligible cards on the board that are not already in the round
+— specced and planned by default, under the same rules as **Eligible**
+above — in the order you would run them, each with the step it would get.
+Check a planned one's `Files:` against `claims` as you would before
+launching it, and note an overlap rather than dropping the card. No such
+card → say nothing about a refill.
+
+**Ask, in the report's last line**, and launch nothing on it:
+`2 slots free, round has nothing to launch — add <slug> (sdd), <slug> (plan)?`
+
+**On their answer:** a yes, or their own pick, is an edit to the round —
+add those cards to the end of `round.md` with their steps, then run a
+**Wake**, which launches them. Adding a planned card this way is its
+approval for `sdd`, exactly as putting it in a round at the start is. The
+wake that asked writes nothing; the write follows their reply.
+
+**Don't nag.** Offer a refill only when the cards you would offer differ
+from the ones you last offered. After a no, stay quiet about it until the
+board changes. Nothing is stored for this, so after compaction you may ask
+the same thing once more; that is fine.
 
 ## Never
 
@@ -232,6 +267,6 @@ write `round.md` as in Start.
   session is start one with `coop work launch`. A worker's question is
   your partner's: name the session in "your turn".
 - Work around a refused launch. A session open on the card is your
-  partner's to finish or close; `coop work launch` decides which one it may
-  hand over, and that is only a finished brainstorm to plan.
+  partner's to finish or close, and `coop work launch` never starts a
+  second one beside it.
 - Write any file but `round.md`, or write it during a wake.

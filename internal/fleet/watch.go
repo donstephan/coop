@@ -46,8 +46,8 @@ func Snap(tm Tmux, repo string) (Snapshot, error) {
 // Changes lists what a commander should wake for: a card's stage differing
 // from base, a tagged session going idle between prev and cur, a session
 // tagged in prev whose pane is gone from cur. Idle is per poll so that
-// idle→busy→idle is seen; a pane that loses its tag but lives on (Launch
-// untags a carrier it takes over) has not ended. New cards, new sessions
+// idle→busy→idle is seen; a pane that loses its tag but lives on has not
+// ended. New cards, new sessions
 // and busy/waiting flips are noise and produce nothing.
 func Changes(base, prev, cur Snapshot) []string {
 	var out []string

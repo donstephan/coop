@@ -4,7 +4,6 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
-	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -124,30 +123,10 @@ func implementingCard(t *testing.T, repo string) string {
 	return slug
 }
 
-// The one takeover: a brainstorm that finished idle hands its specced card
-// to plan.
-func TestLaunchTakesOverIdleBrainstorm(t *testing.T) {
-	repo := newRepo(t)
-	slug := speccedCard(t, repo)
-	tm := idleCarrier(repo, slug, "brainstorm")
-	name, err := Launch(tm, repo, slug, plainOpts)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if got := tm.created[0][2]; got != "claude '/coop:plan "+slug+"'" {
-		t.Errorf("cmd = %q", got)
-	}
-	if got := tm.opts[tm.sessions[name]+"/"+hub.CardMarker]; got != slug {
-		t.Errorf("new pane tag = %q", got)
-	}
-	want := []string{"%9/" + hub.CardMarker, "%9/" + StepMarker}
-	if !reflect.DeepEqual(tm.unset, want) {
-		t.Errorf("unset = %v, want %v", tm.unset, want)
-	}
-}
-
-// Every open session other than an idle brainstorm on a specced card
-// refuses the launch, and a refused launch resolves no options.
+// Any open session on the card refuses the launch, idle or not, and a
+// refused launch resolves no options. An idle brainstorm on a specced card
+// is the case that used to be taken over: spec.md is written before the
+// human approves it, so that session is waiting on them, not finished.
 func TestLaunchRefusesOpenCarrier(t *testing.T) {
 	for name, tc := range map[string]struct {
 		card   func(*testing.T, string) string
@@ -155,6 +134,7 @@ func TestLaunchRefusesOpenCarrier(t *testing.T) {
 		status string
 		optErr error
 	}{
+		"brainstorm idle, specced": {speccedCard, "brainstorm", "idle", nil},
 		"plan idle, planned":       {plannedCard, "plan", "idle", nil},
 		"sdd idle, implementing":   {implementingCard, "sdd", "idle", nil},
 		"brainstorm idle, planned": {plannedCard, "brainstorm", "idle", nil},
@@ -176,35 +156,6 @@ func TestLaunchRefusesOpenCarrier(t *testing.T) {
 		if len(tm.created) != 0 || len(tm.unset) != 0 {
 			t.Errorf("%s: created %v, unset %v", name, tm.created, tm.unset)
 		}
-	}
-}
-
-// A brainstorm resumed between the checks and the untag keeps its tags.
-func TestLaunchKeepsTagOfCarrierNoLongerIdle(t *testing.T) {
-	repo := newRepo(t)
-	slug := speccedCard(t, repo)
-	tm := idleCarrier(repo, slug, "brainstorm")
-	tm.onNew = func() { tm.panes[0].Claude.Status = "busy" }
-	if _, err := Launch(tm, repo, slug, plainOpts); err != nil {
-		t.Fatal(err)
-	}
-	if len(tm.unset) != 0 || tm.opts["%9/"+hub.CardMarker] != slug {
-		t.Errorf("busy carrier untagged: unset=%v", tm.unset)
-	}
-}
-
-// A new session whose card tag did not land must not take the card from
-// the old carrier, or nothing carries it.
-func TestLaunchKeepsCarrierTagWhenNewTagFails(t *testing.T) {
-	repo := newRepo(t)
-	slug := speccedCard(t, repo)
-	tm := idleCarrier(repo, slug, "brainstorm")
-	tm.setErr, tm.setErrOn = errors.New("boom"), hub.CardMarker
-	if _, err := Launch(tm, repo, slug, plainOpts); err != nil {
-		t.Fatal(err)
-	}
-	if len(tm.unset) != 0 || tm.opts["%9/"+hub.CardMarker] != slug {
-		t.Errorf("old carrier untagged: unset=%v opts=%v", tm.unset, tm.opts)
 	}
 }
 

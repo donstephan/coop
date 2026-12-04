@@ -33,3 +33,28 @@ func TestCommanderSkill(t *testing.T) {
 		}
 	}
 }
+
+// Finishing two quick cards beside one long one used to leave two slots
+// idle for the length of the long card: more was proposed only once nothing
+// was in flight either. The refill is asked for on a free slot, so the
+// in-flight condition must not come back as its trigger, and the answer is
+// what writes round.md, never the wake that asked.
+func TestCommanderRefillsFreeSlots(t *testing.T) {
+	dir := filepath.Join(t.TempDir(), "plugin")
+	if err := WritePlugin(dir); err != nil {
+		t.Fatal(err)
+	}
+	skill := readSkill(t, dir, "commander")
+	for _, w := range []string{"## Refill", "**Refill**",
+		"in flight is under the limit", "not already in the round",
+		"slots free, round has nothing to launch"} {
+		if !strings.Contains(skill, w) {
+			t.Errorf("SKILL.md is missing %q", w)
+		}
+	}
+	for _, f := range []string{"## End of round", "and nothing is in flight"} {
+		if strings.Contains(skill, f) {
+			t.Errorf("SKILL.md contains forbidden %q", f)
+		}
+	}
+}

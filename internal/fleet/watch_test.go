@@ -53,8 +53,7 @@ func TestChangesReportsEndedSession(t *testing.T) {
 	}
 }
 
-// Launch untags an idle carrier it takes over; the pane lives on, so it
-// has not ended.
+// A pane that loses its tag but lives on has not ended.
 func TestChangesUntaggedPaneHasNotEnded(t *testing.T) {
 	cur := snapOf(work.StagePlanned, "")
 	cur.Live["%1"] = true
