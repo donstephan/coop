@@ -92,6 +92,15 @@ func (m Model) workTotals() (review, inbox int) {
 // the cross-repo review and inbox totals when they are non-zero.
 func (m Model) headerCounts() string {
 	s := fmt.Sprintf("%d sessions", m.sessionCount())
+	finished := 0
+	for _, p := range m.panes {
+		if isFinished(p) {
+			finished++
+		}
+	}
+	if finished > 0 {
+		s += fmt.Sprintf(" · %d finished", finished)
+	}
 	if c := countsText(m.workTotals()); c != "" {
 		s += " · " + c
 	}
@@ -375,6 +384,22 @@ func cardSession(panes []hub.Pane, boards []work.RepoBoard, repo, slug string) s
 	return ""
 }
 
+// cardMark is a board card's live mark: ● while any session on it has
+// work left, a faint ⊘ once every one has finished, blank with none.
+func cardMark(panes []hub.Pane, boards []work.RepoBoard, repo, slug string) string {
+	mark := " "
+	for _, p := range panes {
+		if p.Card != slug || repoOf(p.Path, boards) != repo {
+			continue
+		}
+		if !isFinished(p) {
+			return "●"
+		}
+		mark = finishedStyle.Render(finishedGlyph)
+	}
+	return mark
+}
+
 // findCard is the card slug in repo's board as of the latest scan.
 func (m Model) findCard(repo, slug string) (work.Card, bool) {
 	for _, b := range m.boards {
@@ -627,10 +652,7 @@ func (m Model) workBoardLines(l workLayout) []string {
 		if r.card == sel {
 			cur = m.workCursor(focusBoard)
 		}
-		live := " "
-		if cardSession(m.panes, m.boards, b.Repo, c.Slug) != "" {
-			live = "●"
-		}
+		live := cardMark(m.panes, m.boards, b.Repo, c.Slug)
 		right := c.Detail
 		switch {
 		case c.Parked:

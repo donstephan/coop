@@ -204,7 +204,11 @@ When it can't prove it, serialize — that is always correct.
    not fix, and each concern in `progress.md` left open, run
    `coop work add "<finding, with file:line>" --from <slug>` — one
    command per item — and keep the slug each prints.
-5. Report to your human partner: the manifest, so they know exactly which
+5. Mark this session finished, with one command run on its own:
+   `coop work finished`. It tells coop's session list there is nothing
+   left to do here; it touches nothing in the store, and your partner
+   typing into the session again clears it.
+6. Report to your human partner: the manifest, so they know exactly which
    paths this run touched; what changed; what the review found; the new
    card slugs from step 4; and test status. **Never commit — they handle
    git themselves.** Stop.

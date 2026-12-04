@@ -307,6 +307,14 @@ card, plain `coop work add "<what and why>"` when it has none — one
 command per item. Say in a line what you filed. A non-goal nobody wants is not filed; it
 stays in the design.
 
+When it ends without handing off, because your partner would rather
+leave the card for later, mark this session finished as the last thing
+you do, with one command run on its own: `coop work finished`. It tells
+coop's session list there is nothing left to do here, and your partner
+typing into the session again clears it. When it hands off to
+`/coop:plan` or `/coop:tdd`, don't: that skill marks the session when it
+ends.
+
 <HARD-GATE>
 Nothing gets built until your human partner approves the design: the
 short one for a small change, the full one for a project. Never

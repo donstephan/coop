@@ -351,4 +351,9 @@ were invoked with a slug, or `/coop:brainstorm` created one this
 session); otherwise leave it off. The command stamps the time, writes the
 entry and prints it. Never edit the ledger's files yourself.
 
+Then mark this session finished, with one more command run on its own:
+`coop work finished`. It tells coop's session list there is nothing left
+to do here; it touches nothing in the store, and your partner typing into
+the session again clears it.
+
 Then tell your human partner what changed and that it is in the ledger.

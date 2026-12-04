@@ -398,7 +398,8 @@ func TestRoundDir(t *testing.T) {
 func TestGrants(t *testing.T) {
 	want := []string{"coop work add", "coop work ls", "coop work path",
 		"coop work run", "coop work claims", "coop work ledger", "coop work unpark",
-		"coop work launch", "coop work sessions", "coop work watch", "coop work round"}
+		"coop work launch", "coop work sessions", "coop work watch", "coop work round",
+		"coop work finished"}
 	got := Grants()
 	if !reflect.DeepEqual(got, want) {
 		t.Fatalf("got %v", got)
@@ -417,7 +418,8 @@ func TestGrants(t *testing.T) {
 // a wildcard grant: the exact form only covers the bare call.
 func TestBareGrants(t *testing.T) {
 	want := []string{"coop work ls", "coop work claims", "coop work ledger",
-		"coop work sessions", "coop work watch", "coop work round"}
+		"coop work sessions", "coop work watch", "coop work round",
+		"coop work finished"}
 	got := BareGrants()
 	if !reflect.DeepEqual(got, want) {
 		t.Fatalf("got %v", got)

@@ -97,6 +97,20 @@ func hookAction(p HookPayload) (status string, identity, clear bool) {
 // claudeMarkers is every option ApplyHook manages, for SessionEnd.
 var claudeMarkers = []string{
 	ClaudeStatusMarker, ClaudeSinceMarker, ClaudeSessionMarker, ClaudeCWDMarker,
+	FinishedMarker,
+}
+
+// clearsFinished is whether an event means the human is back in the
+// session. Not any busy event: the skill sets the mark with a tool call,
+// and the PostToolUse that call fires would wipe it straight off again.
+func clearsFinished(p HookPayload) bool {
+	switch p.Event {
+	case "UserPromptSubmit":
+		return true
+	case "SessionStart":
+		return p.Source == "startup" || p.Source == "resume" || p.Source == "clear"
+	}
+	return false
 }
 
 // ApplyHook writes one hook event's state onto the pane. The since
@@ -117,6 +131,12 @@ func ApplyHook(tm Tmux, pane string, p HookPayload, now time.Time) error {
 			}
 		}
 		return first
+	}
+	if clearsFinished(p) {
+		// Best-effort blind unset, ahead of the no-change return below: a
+		// prompt typed into a session that is already busy must still
+		// clear it. A miss leaves a dimmed row until the next prompt.
+		tm.UnsetPaneOption(pane, FinishedMarker)
 	}
 	if identity {
 		if err := tm.SetPaneOption(pane, ClaudeSessionMarker, p.SessionID); err != nil {

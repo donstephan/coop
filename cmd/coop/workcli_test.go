@@ -510,3 +510,35 @@ func TestWorkCLIRound(t *testing.T) {
 		t.Fatalf("round = %q, want %q", got, want)
 	}
 }
+
+func TestWorkCLIFinishedMarksOwnPane(t *testing.T) {
+	fake := &fleetFake{}
+	useFleet(t, fake)
+	t.Setenv("TMUX_PANE", "%7")
+	// No repo needed: the mark is on the session, not on a card.
+	mustWork(t, t.TempDir(), "finished")
+	if got := fake.opts["%7/"+hub.FinishedMarker]; got != "1" {
+		t.Fatalf("opts = %v, want %s=1 on %%7", fake.opts, hub.FinishedMarker)
+	}
+}
+
+func TestWorkCLIFinishedOutsideTmux(t *testing.T) {
+	fake := &fleetFake{}
+	useFleet(t, fake)
+	t.Setenv("TMUX_PANE", "")
+	code, _, errs := runWork(t, t.TempDir(), "finished")
+	if code != 1 || !strings.Contains(errs, "TMUX_PANE") {
+		t.Fatalf("exit %d, stderr %q", code, errs)
+	}
+	if len(fake.opts) != 0 {
+		t.Errorf("wrote %v", fake.opts)
+	}
+}
+
+func TestWorkCLIFinishedArity(t *testing.T) {
+	useFleet(t, &fleetFake{})
+	t.Setenv("TMUX_PANE", "%7")
+	if code, _, _ := runWork(t, t.TempDir(), "finished", "extra"); code != 2 {
+		t.Errorf("exit %d, want 2", code)
+	}
+}

@@ -134,6 +134,7 @@ checkout). Outside any repo it says so and creates nothing.
 | `coop work sessions` | One line per session of this repo on coop's socket (its start directory is in this repo; sessions in other repos and hubs are left out): name, card slug (`-` for none), step the session was launched for (`brainstorm`, `plan`, `sdd`; `-` for none), `busy`, `waiting` or `idle`, and age (`12m`, `3h`), tab-separated. `done` reads `idle` — nothing is running either way — and nothing here marks a session seen or writes anything. |
 | `coop work watch [--timeout D]` | Block, polling once a second, until something a commander acts on changes, then print one line per change and exit 0: `stage <slug> <old> <new>`, `idle <session> <slug>` (a session on a card went idle) or `ended <session> <slug>` (its pane is gone; one that only lost its card tag to a new launch has not ended). Stages are compared with what it saw at start, so a stage change is not lost to a later one; sessions are compared poll to poll, so idle → busy → idle is seen, and a session tagged after the start is tracked from the poll it first appears in. A session flipping between busy and waiting prints nothing. After `D` (default `30m`) it prints `timeout`. Only this repo's sessions are watched. One watch runs per repo: it creates `.coop/commander/` as `round` does and holds a lock file in it for its lifetime, and a second one prints `running` and exits 0 at once. |
 | `coop work round` | Create the self-ignoring `.coop/commander/` if needed (with its `.gitignore`, and a `commander/` line in `.coop/.dockerignore`); print it. |
+| `coop work finished` | Mark the session it runs in as finished — the last step of `/coop:sdd`, `/coop:tdd`, an approved `/coop:plan`, and a `/coop:brainstorm` that ends without handing off. The session list draws that row as a faint `⊘` (a working or waiting status still shows instead) and counts it in the header, and the board's `●` beside a card becomes `⊘` once every session on it is finished: a session there is nothing left to do in, ready to close. It marks only its own pane (`$TMUX_PANE`; an error outside tmux), needs no repo and writes nothing in the store. Typing into the session again, or resuming or clearing it, takes the mark off. |
 
 Flags go before or after the text, either way round. Errors are one line on
 stderr and exit 1; usage mistakes exit 2.
@@ -323,9 +324,10 @@ Every `coop work` verb **except `done`, `rm` and `park`** is pre-granted — one
 `Bash(coop work <verb> *)` rule each — in the settings file coop injects into
 the sessions it launches, so capturing a card never stops a session to ask.
 The verbs that are run with no arguments at all — `ls`, `claims`, `ledger`,
-`sessions`, `watch` and `round` — also get the exact rule (`Bash(coop work ls)`), so a bare call is
+`sessions`, `watch`, `round` and `finished` — also get the exact rule (`Bash(coop work ls)`), so a bare call is
 covered whether or not Claude Code's matcher lets the wildcard form match zero
-arguments. Neither form has yet been exercised against a live `claude`.
+arguments. Checked against a live `claude` (2.1.336): the wildcard form
+already matches a bare call there, so the exact rule is insurance, not a fix.
 That is both the per-repo file a toolbox session gets and the
 `hooks-settings.json` every other session gets: the grants need no shim behind
 them, so every session coop launches has them. As with the toolbox grants,

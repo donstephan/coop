@@ -5,12 +5,14 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"os"
 	"sort"
 	"strconv"
 	"strings"
 	"time"
 
 	"coop/internal/fleet"
+	"coop/internal/hub"
 	"coop/internal/work"
 )
 
@@ -21,7 +23,7 @@ func isWorkCmd(args []string) bool {
 }
 
 func workUsage(w io.Writer) {
-	fmt.Fprintln(w, "usage: coop work <add|ls|path|done|rm|park|unpark|run|claims|ledger|launch|sessions|watch|round> [args]")
+	fmt.Fprintln(w, "usage: coop work <add|ls|path|done|rm|park|unpark|run|claims|ledger|launch|sessions|watch|round|finished> [args]")
 	fmt.Fprintln(w, "       coop work ledger <add --files a,b [--slug s] summary|ls|close --subject s n...>")
 }
 
@@ -44,6 +46,7 @@ var workFlags = map[string]map[string]bool{
 	"sessions": {},
 	"watch":    {"timeout": true},
 	"round":    {},
+	"finished": {},
 	// The ledger's subverbs, dispatched as "ledger <sub>".
 	"ledger add":   {"files": true, "slug": true},
 	"ledger ls":    {},
@@ -146,6 +149,9 @@ func runWorkCLI(args []string, cwd string, now func() time.Time, stdout, stderr 
 	fail := func(err error) int {
 		fmt.Fprintf(stderr, "coop work: %v\n", err)
 		return 1
+	}
+	if verb == "finished" {
+		return workFinished(fail)
 	}
 	repo, err := work.RepoRoot(cwd)
 	if err != nil {
@@ -285,6 +291,20 @@ func runWorkCLI(args []string, cwd string, now func() time.Time, stdout, stderr 
 		for _, s := range finished {
 			fmt.Fprintf(stdout, "finished: %s\n", s)
 		}
+	}
+	return 0
+}
+
+// workFinished marks the calling session's own pane finished. It needs no
+// repo, since the mark belongs to the session rather than to a card, and
+// it can only name $TMUX_PANE: a session marks itself and nothing else.
+func workFinished(fail func(error) int) int {
+	pane := os.Getenv("TMUX_PANE")
+	if pane == "" {
+		return fail(errors.New("not in a tmux pane (TMUX_PANE is unset)"))
+	}
+	if err := fleetTmux().SetPaneOption(pane, hub.FinishedMarker, "1"); err != nil {
+		return fail(err)
 	}
 	return 0
 }

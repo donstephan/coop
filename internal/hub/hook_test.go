@@ -255,6 +255,43 @@ func TestApplyHookClearsEpisodeMarkers(t *testing.T) {
 	}
 }
 
+// The finished mark is set by a skill's last tool call, so the PostToolUse
+// that call itself fires must leave it; only the human coming back (a new
+// prompt, or the conversation started over) clears it.
+func TestApplyHookFinishedMark(t *testing.T) {
+	cases := []struct {
+		name    string
+		payload HookPayload
+		cleared bool
+	}{
+		{"prompt", HookPayload{Event: "UserPromptSubmit"}, true},
+		{"start fresh", HookPayload{Event: "SessionStart", Source: "startup"}, true},
+		{"start resume", HookPayload{Event: "SessionStart", Source: "resume"}, true},
+		{"start clear", HookPayload{Event: "SessionStart", Source: "clear"}, true},
+		{"session end", HookPayload{Event: "SessionEnd"}, true},
+		{"post tool", HookPayload{Event: "PostToolUse"}, false},
+		{"stop", HookPayload{Event: "Stop"}, false},
+		{"start compact", HookPayload{Event: "SessionStart", Source: "compact"}, false},
+		{"permission", HookPayload{Event: "PermissionRequest"}, false},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			f := &fakeTmux{}
+			// Already busy, so a prompt is not a status change: the
+			// clear must not hide behind the no-change early return.
+			f.SetPaneOption("%1", ClaudeStatusMarker, "busy")
+			f.SetPaneOption("%1", FinishedMarker, "1")
+			if err := ApplyHook(f, "%1", tc.payload, time.Unix(5, 0)); err != nil {
+				t.Fatal(err)
+			}
+			_, kept := f.paneOpts["%1/"+FinishedMarker]
+			if kept == tc.cleared {
+				t.Errorf("finished kept = %v, want cleared = %v", kept, tc.cleared)
+			}
+		})
+	}
+}
+
 // TestHookEventsCoverage binds hookEvents (hooksettings.go — what coop
 // registers in the injected settings file) to hookAction (what ApplyHook
 // actually does with each event). Nothing else enforces that pairing: an

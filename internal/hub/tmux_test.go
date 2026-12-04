@@ -17,8 +17,8 @@ import (
 // @coop_notified, the arbiter episode markers, the hook-published Claude
 // state), empty when unset — paneFields of them in all.
 func TestParsePanes(t *testing.T) {
-	out := "roost\x1f%0\x1f795186\x1f✻ coop\x1f0\x1fcoop\x1f1753279140\x1f/home/user/coop\x1f1\x1f\x1f\x1f\x1f\x1f\x1f\x1f\x1f\x1f\x1f\n" +
-		"sprocket-v2\x1f%8\x1f920957\x1f⠂ Simplify tmux session management\x1f1\x1fclaude\x1f1753286474\x1f/home/user/sprocket-v2\x1f\x1f1\x1f\x1f1\x1f\x1f\x1f\x1f\x1f\x1f\x1f\n"
+	out := "roost\x1f%0\x1f795186\x1f✻ coop\x1f0\x1fcoop\x1f1753279140\x1f/home/user/coop\x1f1\x1f\x1f\x1f\x1f\x1f\x1f\x1f\x1f\x1f\x1f\x1f\n" +
+		"sprocket-v2\x1f%8\x1f920957\x1f⠂ Simplify tmux session management\x1f1\x1fclaude\x1f1753286474\x1f/home/user/sprocket-v2\x1f\x1f1\x1f\x1f1\x1f\x1f\x1f\x1f\x1f\x1f\x1f\x1f\n"
 	panes := parsePanes(out)
 	if len(panes) != 2 {
 		t.Fatalf("got %d panes, want 2", len(panes))
@@ -44,13 +44,13 @@ func TestParsePanes(t *testing.T) {
 }
 
 func TestParsePanesDoneSince(t *testing.T) {
-	panes := parsePanes("s\x1f%1\x1f4242\x1ftitle\x1f0\x1fclaude\x1f100\x1f/tmp/s\x1f\x1f\x1f1753286000\x1f\x1f\x1f\x1f\x1f\x1f\x1f\x1f\n")
+	panes := parsePanes("s\x1f%1\x1f4242\x1ftitle\x1f0\x1fclaude\x1f100\x1f/tmp/s\x1f\x1f\x1f1753286000\x1f\x1f\x1f\x1f\x1f\x1f\x1f\x1f\x1f\n")
 	if len(panes) != 1 || !panes[0].DoneSince.Equal(time.Unix(1753286000, 0)) {
 		t.Fatalf("done-since should parse as unix time, got %+v", panes)
 	}
 	// Unset and garbage both read as zero — badge simply not armed.
 	for _, raw := range []string{"", "notanumber"} {
-		panes = parsePanes("s\x1f%1\x1f4242\x1ftitle\x1f0\x1fclaude\x1f100\x1f/tmp/s\x1f\x1f\x1f" + raw + "\x1f\x1f\x1f\x1f\x1f\x1f\x1f\x1f\n")
+		panes = parsePanes("s\x1f%1\x1f4242\x1ftitle\x1f0\x1fclaude\x1f100\x1f/tmp/s\x1f\x1f\x1f" + raw + "\x1f\x1f\x1f\x1f\x1f\x1f\x1f\x1f\x1f\n")
 		if len(panes) != 1 || !panes[0].DoneSince.IsZero() {
 			t.Fatalf("done-since %q should yield zero time, got %+v", raw, panes)
 		}
@@ -59,7 +59,7 @@ func TestParsePanesDoneSince(t *testing.T) {
 
 func TestParsePanesSkipsMalformed(t *testing.T) {
 	out := "garbage line with no separators\n" +
-		"ok\x1f%1\x1f4242\x1ftitle\x1f0\x1fclaude\x1f100\x1f/tmp/ok\x1f\x1f\x1f\x1f\x1f\x1f\x1f\x1f\x1f\x1f\x1f\n" +
+		"ok\x1f%1\x1f4242\x1ftitle\x1f0\x1fclaude\x1f100\x1f/tmp/ok\x1f\x1f\x1f\x1f\x1f\x1f\x1f\x1f\x1f\x1f\x1f\x1f\n" +
 		"\n"
 	panes := parsePanes(out)
 	if len(panes) != 1 || panes[0].Session != "ok" {
@@ -68,7 +68,7 @@ func TestParsePanesSkipsMalformed(t *testing.T) {
 }
 
 func TestParsePanesBadTimestamp(t *testing.T) {
-	panes := parsePanes("s\x1f%1\x1f4242\x1ftitle\x1f0\x1fclaude\x1fnotanumber\x1f/tmp/s\x1f\x1f\x1f\x1f\x1f\x1f\x1f\x1f\x1f\x1f\x1f\n")
+	panes := parsePanes("s\x1f%1\x1f4242\x1ftitle\x1f0\x1fclaude\x1fnotanumber\x1f/tmp/s\x1f\x1f\x1f\x1f\x1f\x1f\x1f\x1f\x1f\x1f\x1f\x1f\n")
 	if len(panes) != 1 || !panes[0].Created.IsZero() {
 		t.Fatalf("bad timestamp should yield zero time, got %+v", panes)
 	}
@@ -77,7 +77,7 @@ func TestParsePanesBadTimestamp(t *testing.T) {
 // An unreadable pid reads as 0 — pane_pid isn't joined on for status
 // anymore, so this is just a parse-safety check, not a fallback trigger.
 func TestParsePanesBadPID(t *testing.T) {
-	panes := parsePanes("s\x1f%1\x1f\x1ftitle\x1f0\x1fclaude\x1f100\x1f/tmp/s\x1f\x1f\x1f\x1f\x1f\x1f\x1f\x1f\x1f\x1f\x1f\n")
+	panes := parsePanes("s\x1f%1\x1f\x1ftitle\x1f0\x1fclaude\x1f100\x1f/tmp/s\x1f\x1f\x1f\x1f\x1f\x1f\x1f\x1f\x1f\x1f\x1f\x1f\n")
 	if len(panes) != 1 || panes[0].PID != 0 {
 		t.Fatalf("bad pid should yield 0, got %+v", panes)
 	}
@@ -209,9 +209,9 @@ func TestParsePanesClaudeOptions(t *testing.T) {
 		"", "", "", "", "", "",
 	}
 	published := strings.Join(append(append([]string{}, base...),
-		"waiting", "1753900100", "sess-1", "/home/user/alpha", ""), "\x1f")
+		"waiting", "1753900100", "sess-1", "/home/user/alpha", "", ""), "\x1f")
 	unpublished := strings.Join(append(append([]string{}, base...),
-		"", "", "", "", ""), "\x1f")
+		"", "", "", "", "", ""), "\x1f")
 
 	panes := parsePanes(published + "\n" + unpublished)
 	if len(panes) != 2 {
@@ -236,7 +236,7 @@ func TestParsePanesClaudeOptionsEscaped(t *testing.T) {
 	fields := []string{
 		"alpha", "%1", "42", "t", "0", "claude", "1753900000", "/home/user/alpha",
 		"", "", "", "", "", "",
-		"busy", "1753900100", "sess-1", "/home/user/alpha", "",
+		"busy", "1753900100", "sess-1", "/home/user/alpha", "", "",
 	}
 	panes := parsePanes(strings.Join(fields, `\037`)) // tmux ≤ 3.4 vis(3) form
 	if len(panes) != 1 || panes[0].Claude == nil || panes[0].Claude.Status != "busy" {
@@ -249,7 +249,7 @@ func TestParsePanesClaudeOptionsEscaped(t *testing.T) {
 // format.
 func TestParsePanesArbiterFields(t *testing.T) {
 	line := "alpha\x1f%9\x1f42\x1ftitle\x1f0\x1fclaude\x1f1700000000\x1f/home/user/alpha\x1f\x1f\x1f\x1f" +
-		"\x1fasking to run tests\x1f1\x1f\x1f\x1f\x1f\x1f"
+		"\x1fasking to run tests\x1f1\x1f\x1f\x1f\x1f\x1f\x1f"
 	panes := parsePanes(line)
 	if len(panes) != 1 {
 		t.Fatalf("got %d panes, want 1", len(panes))
@@ -267,7 +267,7 @@ func TestParsePanesClaudeFieldsShiftDown(t *testing.T) {
 	f := []string{"alpha", "%1", "1234", "title", "0", "claude",
 		"1700000000", "/home/user/sprocket-v2", "0", "0", "", "0",
 		"note text", "2", "busy", "1700000100", "sess-id",
-		"/home/user/sprocket-v2", ""}
+		"/home/user/sprocket-v2", "", ""}
 	if len(f) != paneFields {
 		t.Fatalf("fixture has %d fields, paneFields is %d", len(f), paneFields)
 	}
@@ -334,7 +334,7 @@ func TestFakeTmuxGlobalOptions(t *testing.T) {
 
 func TestParsePanesCard(t *testing.T) {
 	line := "alpha\x1f%1\x1f42\x1ftitle\x1f0\x1fclaude\x1f1753900000\x1f/home/user/alpha" +
-		"\x1f\x1f\x1f\x1f\x1f\x1f\x1f\x1f\x1f\x1f\x1f2026-12-01-work-board"
+		"\x1f\x1f\x1f\x1f\x1f\x1f\x1f\x1f\x1f\x1f\x1f2026-12-01-work-board\x1f"
 	panes := parsePanes(line + "\n")
 	if len(panes) != 1 || panes[0].Card != "2026-12-01-work-board" {
 		t.Fatalf("Card = %+v, want 2026-12-01-work-board", panes)
@@ -343,7 +343,7 @@ func TestParsePanesCard(t *testing.T) {
 
 func TestParsePanesCardEscaped(t *testing.T) {
 	fields := []string{"alpha", "%1", "42", "t", "0", "claude", "1753900000", "/home/user/alpha",
-		"", "", "", "", "", "", "", "", "", "", "2026-12-01-work-board"}
+		"", "", "", "", "", "", "", "", "", "", "2026-12-01-work-board", ""}
 	panes := parsePanes(strings.Join(fields, `\037`) + "\n") // tmux ≤ 3.4 vis(3) form
 	if len(panes) != 1 || panes[0].Card != "2026-12-01-work-board" {
 		t.Fatalf("escaped Card = %+v, want 2026-12-01-work-board", panes)
@@ -352,20 +352,35 @@ func TestParsePanesCardEscaped(t *testing.T) {
 
 func TestParsePanesCardInvalid(t *testing.T) {
 	fields := []string{"alpha", "%1", "42", "t", "0", "claude", "1753900000", "/home/user/alpha",
-		"", "", "", "", "", "", "", "", "", "", "../x"}
+		"", "", "", "", "", "", "", "", "", "", "../x", ""}
 	panes := parsePanes(strings.Join(fields, "\x1f") + "\n")
 	if len(panes) != 1 || panes[0].Card != "" {
 		t.Fatalf("invalid card should read as empty and keep the pane, got %+v", panes)
 	}
 }
 
-func TestParsePanesDropsEighteenFields(t *testing.T) {
+func TestParsePanesDropsShortLine(t *testing.T) {
 	fields := []string{"alpha", "%1", "42", "t", "0", "claude", "1753900000", "/home/user/alpha",
-		"", "", "", "", "", "", "", "", "", ""}
+		"", "", "", "", "", "", "", "", "", "", ""}
 	if len(fields) != paneFields-1 {
 		t.Fatalf("fixture has %d fields", len(fields))
 	}
 	if panes := parsePanes(strings.Join(fields, "\x1f") + "\n"); len(panes) != 0 {
-		t.Fatalf("18-field line should be dropped, got %+v", panes)
+		t.Fatalf("%d-field line should be dropped, got %+v", len(fields), panes)
+	}
+}
+
+func TestParsePanesFinished(t *testing.T) {
+	fields := []string{"alpha", "%1", "42", "t", "0", "claude", "1753900000", "/home/user/alpha",
+		"", "", "", "", "", "", "", "", "", "", "2026-12-01-work-board", "1"}
+	for _, sep := range []string{"\x1f", `\037`} {
+		panes := parsePanes(strings.Join(fields, sep) + "\n")
+		if len(panes) != 1 || !panes[0].Finished || panes[0].Card != "2026-12-01-work-board" {
+			t.Fatalf("sep %q: got %+v, want Finished on the card pane", sep, panes)
+		}
+	}
+	fields[19] = ""
+	if panes := parsePanes(strings.Join(fields, "\x1f") + "\n"); len(panes) != 1 || panes[0].Finished {
+		t.Fatalf("unset marker should read as not finished, got %+v", panes)
 	}
 }

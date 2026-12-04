@@ -29,7 +29,7 @@ left. When the round runs dry it proposes the next one.
 - Reviewing, ledger-closing, marking done or committing. Those stay the human's, and the commander lists them as "your turn".
 - Answering workers' permission prompts or questions. That is the arbiter's territory and the human's.
 - Killing or cleaning up finished worker sessions. No verb for it is added. Sessions pile up until the human closes them.
-- Planning across repos. One commander serves the repo it runs in (my call; see Later).
+- Planning across repos. One commander serves the repo it runs in (my call at first, since confirmed by the human as the preferred shape; see Later).
 
 ## Anti-goals
 
@@ -117,4 +117,4 @@ The commander wakes on events, not on a fixed tick (the human asked for this ove
 
 ## Later
 
-- One commander across several repos.
+- ~~One commander across several repos.~~ Decided against (2026-12-04): one commander per repo is the preferred shape, not a stopgap.

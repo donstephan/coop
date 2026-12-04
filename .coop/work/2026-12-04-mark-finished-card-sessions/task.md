@@ -1,0 +1,1 @@
+Mark sessions launched for a card whose step has finished, so the nav shows at a glance which card sessions (from the board's enter or coop work launch) are done and can be exited, instead of reading the same idle as one still waiting on a reply.

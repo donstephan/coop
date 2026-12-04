@@ -1392,8 +1392,11 @@ var (
 	doneStyle   = lipgloss.NewStyle().Foreground(lipgloss.Color("10"))
 	workStyle   = lipgloss.NewStyle().Foreground(lipgloss.Color("12"))
 	idleStyle   = lipgloss.NewStyle().Foreground(lipgloss.Color("8"))
-	footStyle   = lipgloss.NewStyle().Foreground(lipgloss.Color("8"))
-	errStyle    = lipgloss.NewStyle().Foreground(lipgloss.Color("9"))
+	// finishedStyle is fainter than idle on purpose: a finished row is
+	// one to close, and should sink below the ones still in play.
+	finishedStyle = lipgloss.NewStyle().Foreground(lipgloss.Color("8")).Faint(true)
+	footStyle     = lipgloss.NewStyle().Foreground(lipgloss.Color("8"))
+	errStyle      = lipgloss.NewStyle().Foreground(lipgloss.Color("9"))
 
 	frameFocus = lipgloss.NewStyle().Foreground(lipgloss.Color(hub.FocusAccent))
 	frameBlur  = lipgloss.NewStyle().Foreground(lipgloss.Color(hub.BorderDim))
@@ -1430,6 +1433,17 @@ func statusGlyph(s hub.Status) string {
 	default:
 		return "○"
 	}
+}
+
+// finishedGlyph marks a session whose coop skill ran to its end (see
+// isFinished). One cell wide, like statusGlyph's four.
+const finishedGlyph = "⊘"
+
+// isFinished is whether a row reads finished: the session marked itself
+// so and nothing since needs attention. Working or waiting still wins —
+// the mark says the skill ended, not that the session went quiet.
+func isFinished(p hub.Pane) bool {
+	return p.Finished && (p.Status == hub.StatusIdle || p.Status == hub.StatusDone)
 }
 
 // titleWidth is the row's title column, in display cells.
@@ -1709,13 +1723,16 @@ func (m Model) viewNav() string {
 			repo = r
 			b.WriteString(m.navHeading(repo, p.Path) + "\n")
 		}
-		st := statusStyle(p.Status)
+		st, glyph := statusStyle(p.Status), statusGlyph(p.Status)
+		if isFinished(p) {
+			st, glyph = finishedStyle, finishedGlyph
+		}
 		mark := " "
 		title := cleanTitle(p.Title)
 		if p.ArbiterNote != "" {
 			mark = "!" // arbiter escalated — detail line has the note
 		}
-		line := pad(st.Render(statusGlyph(p.Status)+mark+" "+
+		line := pad(st.Render(glyph+mark+" "+
 			truncate(title, titleWidth)), titleWidth+4) +
 			age(p.Since())
 		if m.statCol != statColOff {

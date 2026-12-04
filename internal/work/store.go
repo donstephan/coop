@@ -341,7 +341,7 @@ func Grants() []string {
 		"coop work add", "coop work ls", "coop work path",
 		"coop work run", "coop work claims", "coop work ledger",
 		"coop work unpark", "coop work launch", "coop work sessions",
-		"coop work watch", "coop work round",
+		"coop work watch", "coop work round", "coop work finished",
 	}
 }
 
@@ -349,7 +349,8 @@ func Grants() []string {
 // hub.BashExactRule renders as exact-match rules beside the wildcard ones.
 func BareGrants() []string {
 	return []string{"coop work ls", "coop work claims", "coop work ledger",
-		"coop work sessions", "coop work watch", "coop work round"}
+		"coop work sessions", "coop work watch", "coop work round",
+		"coop work finished"}
 }
 
 // ErrRunning refuses removing a card whose run/run.md survives: the run

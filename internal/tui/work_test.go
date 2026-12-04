@@ -1667,3 +1667,56 @@ func TestLaunchParkedConfirms(t *testing.T) {
 		t.Fatalf("unparks=%v created=%v", w.unparks, f.created)
 	}
 }
+
+// A finished session reads ⊘ whether or not it has been seen, but a
+// status that needs attention still wins: the mark only says the skill
+// ended, not that nothing has happened since.
+func TestNavFinishedRows(t *testing.T) {
+	m := New(&fakeTmux{}, nil, "roost", "cc", "", "claude", nil, nil, nil, 0)
+	m.panes = []hub.Pane{
+		{Session: "a", ID: "%1", Title: "idle-done", Status: hub.StatusIdle, Finished: true},
+		{Session: "b", ID: "%2", Title: "unseen-done", Status: hub.StatusDone, Finished: true},
+		{Session: "c", ID: "%3", Title: "busy-again", Status: hub.StatusWorking, Finished: true},
+		{Session: "d", ID: "%4", Title: "plain-idle", Status: hub.StatusIdle},
+	}
+	m.width = navWidth
+	nav := m.viewNav()
+	for title, glyph := range map[string]string{
+		"idle-done": "⊘", "unseen-done": "⊘", "busy-again": "●", "plain-idle": "○",
+	} {
+		if l := lineWith(t, nav, title); !strings.Contains(l, glyph+"  "+title) {
+			t.Errorf("row %q = %q, want glyph %s", title, l, glyph)
+		}
+	}
+	if !strings.Contains(nav, "4 sessions · 2 finished") {
+		t.Errorf("header lacks the finished count:\n%s", nav)
+	}
+	if lipgloss.Width(finishedGlyph) != 1 {
+		t.Errorf("finishedGlyph %q is %d cells wide, want 1", finishedGlyph, lipgloss.Width(finishedGlyph))
+	}
+}
+
+func TestWorkViewFinishedCarrier(t *testing.T) {
+	repo := "/home/user/sprocket-v2"
+	boards := []work.RepoBoard{{Repo: repo, Cards: []work.Card{
+		{Slug: "2026-12-01-all-done", Stage: work.StageReview},
+		{Slug: "2026-12-01-one-live", Stage: work.StageReview},
+	}}}
+	panes := []hub.Pane{
+		{ID: "%1", Session: "a", Path: repo, Card: "2026-12-01-all-done", Status: hub.StatusIdle, Finished: true},
+		{ID: "%2", Session: "b", Path: repo, Card: "2026-12-01-one-live", Status: hub.StatusIdle, Finished: true},
+		{ID: "%3", Session: "c", Path: repo, Card: "2026-12-01-one-live", Status: hub.StatusIdle},
+	}
+	v := wideWork(boards, panes).viewWork()
+	// The repo column shares the line and has a live mark of its own.
+	card := func(sub string) string {
+		_, after, _ := strings.Cut(lineWith(t, v, sub), "││")
+		return after
+	}
+	if l := card("all-done"); !strings.Contains(l, "⊘") || strings.Contains(l, "●") {
+		t.Errorf("all-finished row = %q, want ⊘", l)
+	}
+	if l := card("one-live"); !strings.Contains(l, "●") {
+		t.Errorf("row with an unfinished carrier = %q, want ●", l)
+	}
+}

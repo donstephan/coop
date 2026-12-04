@@ -194,3 +194,9 @@ before anything is implemented. Then name the next step:
 **"Plan complete and saved to `<card directory>/plan.md`. Please review the plan. Does it capture what you want? Once it does, the next step is `/coop:sdd <slug>`."**
 
 There is no choice of execution method: `/coop:sdd` is how a plan runs.
+
+Once your partner says the plan captures what they want, mark this
+session finished, with one command run on its own: `coop work finished`.
+It tells coop's session list there is nothing left to do here — the run
+starts in a session of its own — and your partner typing into this one
+again clears it.
