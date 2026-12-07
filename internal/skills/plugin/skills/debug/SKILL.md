@@ -232,16 +232,25 @@ on where you are:
   a /coop:brainstorm, not a larger patch.
 
 **Other problems found along the way** are not this fix ("no while I'm
-here"). Capture each one instead of fixing it:
+here"). Note each one instead of fixing it, and **file nothing on your
+own**: a card is work your partner will later pick up cold, so they
+choose which of these become one. When you report the root cause — the
+same message that asks for the yes, where there is one — drop what is
+taste, speculation, or already covered by an open card (`coop work ls`),
+then list the rest numbered: what is wrong, with file:line; what it
+costs if left; and your recommendation, `card` or `skip`, with the
+reason in a few words. Ask which to file: numbers, `all`, `none`, or
+"as recommended". For each one they pick, run
 
 ```bash
 coop work add "<what is wrong and where>"
 ```
 
 as its own Bash command — never inside `$(…)` or an `&&` chain — with
-`--from <slug>` when the session is working on a card. Name what you
-captured when you finish. Inside a /coop:sdd run, report them as
-concerns instead; the run files them.
+`--from <slug>` when the session is working on a card, and tell them
+the slugs printed. One they turn down is dropped, not filed for later.
+With nothing to list, ask nothing. Inside a /coop:sdd run, report them
+as concerns instead; the run puts them to your partner when it ends.
 
 ## Red Flags - STOP and Follow Process
 

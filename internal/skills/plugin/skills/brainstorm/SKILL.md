@@ -300,12 +300,25 @@ document as that builder yourself.
 
 ## Later Scope
 
-Before this skill ends, whichever way it ends, file anything agreed as
-"later", or out of scope but still wanted, as its own card:
+Before this skill ends, whichever way it ends — and before any hand-off
+to `/coop:plan` or `/coop:tdd` — put to your partner anything agreed as
+"later", or out of scope but still wanted. **File nothing on your own**:
+a card is work they will later pick up cold, so they choose which of
+these become one. Merge duplicates, leave out what an open card already
+covers (`coop work ls`), then list the rest numbered: what and why in a
+line, and your recommendation, `card` or `skip`, with the reason in a
+few words. Ask which to file: numbers, `all`, `none`, or "as
+recommended". Put the list in the same message as the design approval
+or hand-off question when one is still open, rather than a round of its
+own. For each one they pick, run
 `coop work add "<what and why>" --from <slug>` when this session has a
 card, plain `coop work add "<what and why>"` when it has none — one
-command per item. Say in a line what you filed. A non-goal nobody wants is not filed; it
-stays in the design.
+command per item — and say in a line what you filed. One they turn down
+is dropped, not filed for later. With nothing to list, ask nothing. A
+non-goal nobody wants is never listed; it stays in the design.
+
+This is about later scope only. The card this brainstorm is *for* is
+still created without asking, as above.
 
 When it ends without handing off, because your partner would rather
 leave the card for later, mark this session finished as the last thing

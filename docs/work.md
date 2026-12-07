@@ -161,9 +161,9 @@ single owner of the layout: if it ever moves, the skills don't change.
 |---|---|---|---|
 | `/coop:brainstorm [slug]` | the request, the repo | a card (`coop work add`), `spec.md` for a project | `/coop:plan` or, after a yes, `/coop:tdd` |
 | `/coop:plan <slug>` | `spec.md` | `plan.md` | `/coop:sdd` |
-| `/coop:sdd <slug>` | `plan.md` | the code; `run/`; a ledger entry; follow-up cards | you, for review |
+| `/coop:sdd <slug>` | `plan.md` | the code; `run/`; a ledger entry; the follow-up cards you pick | you, for review |
 | `/coop:tdd [slug]` | the request | the code; a ledger entry | you |
-| `/coop:debug` | the failure, the code | follow-up cards for problems found on the way | `/coop:tdd` for the fix (inside an `sdd` run, the implementer fixes it), or `/coop:brainstorm` when the cause needs a design change |
+| `/coop:debug` | the failure, the code | the follow-up cards you pick, for problems found on the way | `/coop:tdd` for the fix (inside an `sdd` run, the implementer fixes it), or `/coop:brainstorm` when the cause needs a design change |
 | `/coop:ledger [write \| close]` | `ledger/open.md` | `COMMIT_MSG`; `done.md` for finished cards | you, for the commit |
 | `/coop:commander` | the board, `coop work sessions`, `claims` | `commander/round.md`, only when you approve or edit a round | new sessions, through `coop work launch` |
 
@@ -196,8 +196,9 @@ changed — reproduce, compare against working code, one hypothesis at a
 time — and then hands the fix to `/coop:tdd`, whose first failing test is
 the reproduction and whose ledger entry gets the fix into the next commit.
 It asks before editing unless you already asked for the fix. Unrelated
-problems it trips over become cards (`coop work add`) rather than
-drive-by edits. Inside a `/coop:sdd` run the implementer debugs the same
+problems it trips over are never drive-by edits: it lists them with a
+`card` or `skip` recommendation and files (`coop work add`) only the ones
+you pick. Inside a `/coop:sdd` run the implementer debugs the same
 way but fixes within its own files and leaves the ledger to the run.
 
 ### A project
@@ -212,13 +213,16 @@ way but fixes within its own files and leaves the ledger to the run.
    (**implementing**), snapshots the before-state into `run/base/`, runs a
    fresh subagent per task gated on its covering tests, and one review over
    the whole run at the end. Finishing deletes `run.md` (**review**), appends
-   one ledger entry, and files every review finding it chose not to fix as
-   `coop work add --from <slug>`.
+   one ledger entry, and lists the review findings it chose not to fix as
+   numbered follow-up candidates, each with a `card` or `skip`
+   recommendation. It files only the ones you pick
+   (`coop work add --from <slug>`); the list is also kept at the end of
+   `run/progress.md` in case you answer later.
 4. You review — `run/review.md` and `run/base/` are left on disk for exactly
    that — and `/coop:ledger close` marks the card done.
 
-Anything agreed as "later" during a brainstorm is filed the same way, with
-`--from`, before the skill ends.
+Anything agreed as "later" during a brainstorm is put to you the same way
+before the skill ends, and the ones you pick are filed with `--from`.
 
 ### Claims
 

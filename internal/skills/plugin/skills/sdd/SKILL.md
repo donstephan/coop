@@ -200,18 +200,34 @@ When it can't prove it, serialize — that is always correct.
    The summary is imperative, the way a commit body bullet reads: what
    changed and why, not how; it may not contain `|`. The command stamps
    the time and prints the entry. Never edit the ledger's files yourself.
-4. File what is left over. For each review finding you deliberately did
-   not fix, and each concern in `progress.md` left open, run
-   `coop work add "<finding, with file:line>" --from <slug>` — one
-   command per item — and keep the slug each prints.
-5. Mark this session finished, with one command run on its own:
+4. Collect what is left over — each review finding you deliberately did
+   not fix and each concern in `progress.md` left open — and triage it
+   yourself before your partner sees it. Merge duplicates, and drop
+   outright anything that is taste, speculation, or already covered by
+   an open card (`coop work ls`). **File nothing yet**: a card is work
+   your partner will later pick up cold, so they choose which of these
+   become one. Write the survivors under a `## Follow-up candidates`
+   heading at the end of `RUN/progress.md`, as a numbered list (never
+   checkboxes), so they outlive this session if the question below goes
+   unanswered. Each item: what is wrong, with file:line; what it costs
+   if left; and your recommendation, `card` or `skip`, with the reason
+   in a few words.
+5. Report to your human partner: the manifest, so they know exactly which
+   paths this run touched; what changed; what the review found and
+   fixed; and test status. **Never commit — they handle git
+   themselves.** With no candidates, say so and go to step 7.
+6. Otherwise end the report with the numbered candidates and your
+   recommendation on each, and ask which to file: numbers, `all`,
+   `none`, or "as recommended". Then wait — do not mark the session
+   finished while the question is open, because it is not. On the
+   answer, run `coop work add "<finding, with file:line>" --from <slug>`
+   for each chosen item, one command per item, reword any your partner
+   corrected, and tell them the slugs printed. A candidate they turn
+   down is dropped, not filed for later.
+7. Mark this session finished, with one command run on its own:
    `coop work finished`. It tells coop's session list there is nothing
    left to do here; it touches nothing in the store, and your partner
-   typing into the session again clears it.
-6. Report to your human partner: the manifest, so they know exactly which
-   paths this run touched; what changed; what the review found; the new
-   card slugs from step 4; and test status. **Never commit — they handle
-   git themselves.** Stop.
+   typing into the session again clears it. Stop.
 
 Abandoning a run is your partner's call and their command — the manifest
 in your report is what tells them which paths to revert. Do not offer to
@@ -232,6 +248,8 @@ revert files yourself.
 - Building a card or run path yourself, or calling `coop work` inside
   `$(…)` or an `&&` chain → run it on its own and use what it prints.
 - Dispatching a per-task reviewer → one review, at the end.
+- Running `coop work add` before your partner has picked from the
+  follow-up candidates → every card costs them a triage later; ask first.
 - Running the same covering command twice back-to-back with no edits in
   between (per-member wave runs, smoke + first gate on the same command)
   → one observed green is the gate; the second run buys nothing.
