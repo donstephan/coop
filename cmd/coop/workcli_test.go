@@ -378,9 +378,6 @@ func (f *fleetFake) SetPaneOption(pane, name, value string) error {
 	return nil
 }
 func (f *fleetFake) UnsetPaneOption(pane, name string) error { return nil }
-func (f *fleetFake) PaneOption(pane, name string) (string, error) {
-	return f.opts[pane+"/"+name], nil
-}
 
 // useFleet installs fake as the tmux behind the fleet verbs and restores the
 // real seams afterwards.
@@ -446,10 +443,10 @@ func TestWorkCLISessions(t *testing.T) {
 	at := workClock().Add(-5 * time.Minute)
 	useFleet(t, &fleetFake{panes: []hub.Pane{
 		{Session: "roost", ID: "%0", Hub: true, Path: repo},
-		{Session: "alpha", ID: "%1", Card: "c1", Created: at, Path: repo},
+		{Session: "alpha", ID: "%1", Card: "c1", Step: "plan", Created: at, Path: repo},
 		{Session: "beta", ID: "%2", Created: at, Path: repo},
 		{Session: "gamma", ID: "%3", Created: at, Path: newWorkRepo(t)},
-	}, opts: map[string]string{"%1/" + fleet.StepMarker: "plan"}})
+	}})
 	got := mustWork(t, repo, "sessions")
 	want := "alpha\tc1\tplan\tidle\t5m\nbeta\t-\t-\tidle\t5m\n"
 	if got != want {
@@ -464,15 +461,34 @@ func TestWorkCLIWatch(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(dir, "spec.md"), []byte("x\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	useFleet(t, &fleetFake{})
+	round := strings.TrimSpace(mustWork(t, repo, "round"))
+	if err := os.WriteFile(filepath.Join(round, "round.md"), []byte("1. "+slug+" plan\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	fake := &fleetFake{panes: []hub.Pane{{
+		Session: "alpha", ID: "%1", Card: slug, Step: "plan", Path: repo,
+		Claude: &hub.ClaudeState{Status: "busy"},
+	}}}
+	useFleet(t, fake)
 	fleetSleep = func(time.Duration) {
 		if err := os.WriteFile(filepath.Join(dir, "plan.md"), []byte("x\n"), 0o644); err != nil {
 			t.Fatal(err)
 		}
+		fake.panes[0].Claude = &hub.ClaudeState{Status: "idle"}
 	}
-	want := "stage " + slug + " specced planned\n"
+	want := "plan-review " + slug + "\n"
 	if got := mustWork(t, repo, "watch"); got != want {
 		t.Fatalf("watch = %q, want %q", got, want)
+	}
+}
+
+func TestWorkCLIWatchNoRound(t *testing.T) {
+	repo := newWorkRepo(t)
+	useFleet(t, &fleetFake{})
+	fleetSleep = func(time.Duration) { t.Fatal("watch polled with no round") }
+	code, out, errs := runWork(t, repo, "watch")
+	if code != 0 || out != "no round\n" {
+		t.Fatalf("exit %d, stdout %q, stderr %q", code, out, errs)
 	}
 }
 
@@ -540,5 +556,111 @@ func TestWorkCLIFinishedArity(t *testing.T) {
 	t.Setenv("TMUX_PANE", "%7")
 	if code, _, _ := runWork(t, t.TempDir(), "finished", "extra"); code != 2 {
 		t.Errorf("exit %d, want 2", code)
+	}
+}
+
+func TestWorkCLIStatus(t *testing.T) {
+	repo := newWorkRepo(t)
+	slug := strings.TrimSpace(mustWork(t, repo, "add", "Sprocket valve"))
+	dir := strings.TrimSpace(mustWork(t, repo, "path", slug))
+	if err := os.WriteFile(filepath.Join(dir, "spec.md"), []byte("x\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	round := strings.TrimSpace(mustWork(t, repo, "round"))
+	if err := os.WriteFile(filepath.Join(round, "round.md"), []byte("limit: 2\n1. "+slug+" plan\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	useFleet(t, &fleetFake{})
+	want := "round\tlimit 2\tin flight 0\tfree 2\n1\tready\t" + slug + "\tplan\tspecced\n"
+	if got := mustWork(t, repo, "status"); got != want {
+		t.Fatalf("status = %q, want %q", got, want)
+	}
+}
+
+func TestWorkCLIStatusNoRound(t *testing.T) {
+	repo := newWorkRepo(t)
+	useFleet(t, &fleetFake{})
+	if got := mustWork(t, repo, "status"); got != "no round\n" {
+		t.Fatalf("status = %q", got)
+	}
+	if _, err := os.Stat(filepath.Join(repo, ".coop", "commander")); !os.IsNotExist(err) {
+		t.Fatalf("status created the commander directory: %v", err)
+	}
+}
+
+func TestWorkCLIStatusArity(t *testing.T) {
+	repo := newWorkRepo(t)
+	useFleet(t, &fleetFake{})
+	if code, _, _ := runWork(t, repo, "status", "x"); code != 2 {
+		t.Errorf("exit %d, want 2", code)
+	}
+}
+
+func TestWorkCLIApprove(t *testing.T) {
+	repo := newWorkRepo(t)
+	slug := plannedWorkCard(t, repo)
+	mustWork(t, repo, "approve", slug)
+	c, err := work.Get(repo, slug)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !c.Approved {
+		t.Fatal("card does not read approved")
+	}
+}
+
+func TestWorkCLIApproveUnplanned(t *testing.T) {
+	repo := newWorkRepo(t)
+	slug := strings.TrimSpace(mustWork(t, repo, "add", "Sprocket valve"))
+	code, _, errs := runWork(t, repo, "approve", slug)
+	if code != 1 || !strings.Contains(errs, "only a planned card") {
+		t.Fatalf("exit %d, stderr %q", code, errs)
+	}
+	if code, _, _ := runWork(t, repo, "approve"); code != 2 {
+		t.Errorf("bare approve: exit %d, want 2", code)
+	}
+}
+
+func TestWorkCLILaunchOverlap(t *testing.T) {
+	repo := newWorkRepo(t)
+	other := plannedWorkCard(t, repo)
+	run := strings.TrimSpace(mustWork(t, repo, "run", other))
+	if err := os.WriteFile(filepath.Join(run, "run.md"), []byte("## Manifest\n\ncmd/sprocket/main.go\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	slug := plannedWorkCard(t, repo)
+	dir := strings.TrimSpace(mustWork(t, repo, "path", slug))
+	plan := "### Task 1: valve\n\n**Files:**\n- Modify: `cmd/sprocket/main.go:10-20`\n"
+	if err := os.WriteFile(filepath.Join(dir, "plan.md"), []byte(plan), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	fake := &fleetFake{}
+	useFleet(t, fake)
+	code, _, errs := runWork(t, repo, "launch", slug)
+	want := "coop work: " + slug + " overlaps " + other + ": cmd/sprocket/main.go\n"
+	if code != 1 || errs != want {
+		t.Fatalf("exit %d, stderr %q, want %q", code, errs, want)
+	}
+	if len(fake.created) != 0 {
+		t.Errorf("NewSession called: %v", fake.created)
+	}
+}
+
+// The heartbeat is what recovers a lost watch, so the watch's own timeout
+// is long: a short one is a second idle wake doing the same job.
+func TestWorkCLIWatchDefaultTimeout(t *testing.T) {
+	repo := newWorkRepo(t)
+	slug := plannedWorkCard(t, repo)
+	round := strings.TrimSpace(mustWork(t, repo, "round"))
+	if err := os.WriteFile(filepath.Join(round, "round.md"), []byte("1. "+slug+" sdd\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	useFleet(t, &fleetFake{})
+	clock, sleeps := workClock(), 0
+	fleetSleep = func(time.Duration) { sleeps++; clock = clock.Add(time.Hour) }
+	var out, errb bytes.Buffer
+	code := runWorkCLI([]string{"work", "watch"}, repo, func() time.Time { return clock }, &out, &errb)
+	if code != 0 || out.String() != "timeout\n" || sleeps != 4 {
+		t.Fatalf("exit %d, stdout %q, stderr %q, %d hourly polls (want 4)", code, out.String(), errb.String(), sleeps)
 	}
 }

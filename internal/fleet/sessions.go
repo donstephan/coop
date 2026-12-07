@@ -11,7 +11,8 @@ import (
 // Session is one non-hub session as the commander sees it.
 type Session struct {
 	Name, Pane, Path, Card, Status string // Status: busy, waiting or idle
-	Step                           string // StepMarker; read only when Card is set, and never by Snap
+	Step                           string // StepMarker
+	Finished                       bool   // FinishedMarker
 	Since                          time.Time
 }
 
@@ -27,18 +28,16 @@ func StatusWord(s hub.Status) string {
 	return "idle"
 }
 
-// Sessions lists repo's non-hub panes in tmux order, with each tagged
-// pane's step. A pane is repo's when its session path's repo root is repo,
+// Sessions lists repo's non-hub panes in tmux order, with each pane's
+// step and finished mark. A pane is repo's when its session path's repo root is repo,
 // so the same slug in another checkout is not this repo's session. Status
 // is derived with StatusFor and never through DoneTracker: a CLI must not
 // write done marks.
 func Sessions(tm Tmux, repo string) ([]Session, error) {
-	return sessions(tm, repo, true)
+	return sessions(tm, repo)
 }
 
-// sessions is Sessions with the step read optional: it costs one tmux call
-// per tagged pane, which Snap, polling every second, does without.
-func sessions(tm Tmux, repo string, withStep bool) ([]Session, error) {
+func sessions(tm Tmux, repo string) ([]Session, error) {
 	panes, err := tm.ListSessions()
 	if err != nil {
 		return nil, err
@@ -60,11 +59,8 @@ func sessions(tm Tmux, repo string, withStep bool) ([]Session, error) {
 		}
 		s := Session{
 			Name: p.Session, Pane: p.ID, Path: p.Path, Card: p.Card,
+			Step: p.Step, Finished: p.Finished,
 			Status: StatusWord(hub.StatusFor(p)), Since: p.Since(),
-		}
-		if withStep && s.Card != "" {
-			// Best-effort: an unreadable step reads as none.
-			s.Step, _ = tm.PaneOption(p.ID, StepMarker)
 		}
 		out = append(out, s)
 	}
@@ -81,10 +77,13 @@ func FormatSession(s Session, now time.Time) string {
 	if step == "" {
 		step = "-"
 	}
-	d := now.Sub(s.Since)
-	age := fmt.Sprintf("%dm", int(d/time.Minute))
+	return s.Name + "\t" + card + "\t" + step + "\t" + s.Status + "\t" + Age(now.Sub(s.Since))
+}
+
+// Age renders d as whole minutes, or whole hours from an hour up.
+func Age(d time.Duration) string {
 	if d >= time.Hour {
-		age = fmt.Sprintf("%dh", int(d/time.Hour))
+		return fmt.Sprintf("%dh", int(d/time.Hour))
 	}
-	return s.Name + "\t" + card + "\t" + step + "\t" + s.Status + "\t" + age
+	return fmt.Sprintf("%dm", int(d/time.Minute))
 }

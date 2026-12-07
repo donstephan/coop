@@ -74,21 +74,18 @@ func TestSessionsStatus(t *testing.T) {
 	}
 }
 
-func TestSessionsStep(t *testing.T) {
+func TestSessionsStepAndFinished(t *testing.T) {
 	repo := newRepo(t)
-	tagged := inRepo(claudePane("a", "%1", "idle"), repo)
-	tagged.Card = "2026-01-02-fix"
-	untagged := inRepo(claudePane("b", "%2", "idle"), repo)
-	tm := &fakeTmux{panes: []hub.Pane{tagged, untagged}, opts: map[string]string{
-		"%1/" + StepMarker: "plan",
-		"%2/" + StepMarker: "sdd", // no card: never read
-	}}
+	a := inRepo(claudePane("alpha", "%1", "idle"), repo)
+	a.Card, a.Step, a.Finished = "2026-01-02-fix", "plan", true
+	b := inRepo(claudePane("beta", "%2", "idle"), repo)
+	tm := &fakeTmux{panes: []hub.Pane{a, b}}
 	got, err := Sessions(tm, repo)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got[0].Step != "plan" || got[1].Step != "" {
-		t.Errorf("steps = %q, %q", got[0].Step, got[1].Step)
+	if got[0].Step != "plan" || !got[0].Finished || got[1].Step != "" || got[1].Finished {
+		t.Fatalf("got %+v", got)
 	}
 }
 

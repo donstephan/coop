@@ -1,97 +1,89 @@
 package fleet
 
 import (
-	"fmt"
-	"sort"
+	"strconv"
 	"time"
-
-	"coop/internal/work"
 )
 
-// Snapshot is what the commander watches: every card's stage in a repo,
-// the repo's sessions tagged with one of those cards, and every live pane
-// of the repo.
-type Snapshot struct {
-	Stages map[string]work.Stage
-	Tagged map[string]Session // by pane id
-	Live   map[string]bool    // every non-hub pane id in repo, tagged or not
-}
-
-// Snap reads the repo's card stages and the repo's live sessions (by the
-// same rule as Sessions, so the same slug in another checkout is not this
-// repo's session). It reads no steps: it runs every second, and a step is
-// one tmux call per tagged pane that Changes never looks at.
-func Snap(tm Tmux, repo string) (Snapshot, error) {
-	cards, err := work.List(repo)
-	if err != nil {
-		return Snapshot{}, err
+// Wake lists what is worth waking the commander for at this tick, and
+// nothing while no slot is free: a card that finished over the limit is
+// reported by the next status, whatever woke it. A card is a trigger when it
+// stopped holding a slot since prev, or became ready; the limit is compared
+// with base so a raise survives a skipped tick. seenPlanReview holds the
+// cards that have been plan-review at an earlier tick, because a plan
+// session going idle again after the human talked in it is the conversation
+// and not news.
+func Wake(base, prev, cur Status, seenPlanReview map[string]bool) []string {
+	if cur.Free == 0 {
+		return nil
 	}
-	snap := Snapshot{Stages: map[string]work.Stage{}, Tagged: map[string]Session{}, Live: map[string]bool{}}
-	for _, c := range cards {
-		snap.Stages[c.Slug] = c.Stage
+	was := map[string]Disposition{}
+	for _, l := range prev.Lines {
+		was[l.Entry.Slug] = l.Disposition
 	}
-	list, err := sessions(tm, repo, false)
-	if err != nil {
-		return Snapshot{}, err
-	}
-	for _, s := range list {
-		snap.Live[s.Pane] = true
-		if _, ok := snap.Stages[s.Card]; ok {
-			snap.Tagged[s.Pane] = s
-		}
-	}
-	return snap, nil
-}
-
-// Changes lists what a commander should wake for: a card's stage differing
-// from base, a tagged session going idle between prev and cur, a session
-// tagged in prev whose pane is gone from cur. Idle is per poll so that
-// idle→busy→idle is seen; a pane that loses its tag but lives on has not
-// ended. New cards, new sessions
-// and busy/waiting flips are noise and produce nothing.
-func Changes(base, prev, cur Snapshot) []string {
 	var out []string
-	for slug, was := range base.Stages {
-		if now, ok := cur.Stages[slug]; ok && now != was {
-			out = append(out, fmt.Sprintf("stage %s %s %s", slug, was, now))
-		}
-	}
-	for id, was := range prev.Tagged {
-		if !cur.Live[id] {
-			out = append(out, fmt.Sprintf("ended %s %s", was.Name, was.Card))
+	for _, l := range cur.Lines {
+		d, ok := was[l.Entry.Slug]
+		if !ok {
 			continue
 		}
-		if now, ok := cur.Tagged[id]; ok && was.Status != "idle" && now.Status == "idle" {
-			out = append(out, fmt.Sprintf("idle %s %s", now.Name, now.Card))
+		switch {
+		case d.HoldsSlot() && !l.Disposition.HoldsSlot():
+			if l.Disposition == PlanReview && l.Session != nil && seenPlanReview[l.Entry.Slug] {
+				continue
+			}
+			out = append(out, string(l.Disposition)+" "+l.Entry.Slug)
+		case l.Disposition == Ready && d != Ready:
+			out = append(out, "ready "+l.Entry.Slug)
 		}
 	}
-	sort.Strings(out)
+	if cur.Limit > base.Limit {
+		out = append(out, "limit "+strconv.Itoa(base.Limit)+" "+strconv.Itoa(cur.Limit))
+	}
 	return out
 }
 
-// Watch blocks until Changes is non-empty, or timeout passes and it returns
-// "timeout". Stages are compared with the first snapshot; sessions with the
-// previous poll, so a pane tagged after the first is tracked from the poll
-// it is first seen in.
-func Watch(snap func() (Snapshot, error), sleep func(time.Duration), now func() time.Time, timeout time.Duration) ([]string, error) {
-	base, err := snap()
+// Watch blocks until Wake is non-empty, or timeout passes and it returns
+// "timeout". With no round at the first read it returns "no round" at once;
+// a tick that cannot read the round later, or reads it with no entries after
+// it had some, is skipped and compares nothing.
+func Watch(read func() (Status, bool, error), sleep func(time.Duration), now func() time.Time, timeout time.Duration) ([]string, error) {
+	base, ok, err := read()
 	if err != nil {
 		return nil, err
 	}
+	if !ok {
+		return []string{"no round"}, nil
+	}
+	seen := map[string]bool{}
+	note := func(s Status) {
+		for _, l := range s.Lines {
+			if l.Disposition == PlanReview {
+				seen[l.Entry.Slug] = true
+			}
+		}
+	}
+	note(base)
 	prev := base
 	deadline := now().Add(timeout)
 	for {
 		sleep(time.Second)
-		cur, err := snap()
+		cur, ok, err := read()
 		if err != nil {
 			return nil, err
 		}
-		if ch := Changes(base, prev, cur); len(ch) > 0 {
-			return ch, nil
+		if ok && len(cur.Lines) == 0 && len(prev.Lines) > 0 {
+			ok = false // an emptied or half-written round.md is not a round
+		}
+		if ok {
+			if w := Wake(base, prev, cur, seen); len(w) > 0 {
+				return w, nil
+			}
+			note(cur)
+			prev = cur
 		}
 		if !now().Before(deadline) {
 			return []string{"timeout"}, nil
 		}
-		prev = cur
 	}
 }

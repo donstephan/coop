@@ -14,20 +14,22 @@ type LaunchOptions struct {
 	Wrap      func(dir, cmd string) string // nil means identity
 }
 
-// BusyError says a session is open on the card, which refuses the launch.
+// BusyError says a session is open on the card and not finished, which
+// refuses the launch.
 type BusyError struct{ Session string }
 
 func (e *BusyError) Error() string { return "card is running in session " + e.Session }
 
 // Launch starts the session that takes a card to its next step and returns
 // its name. Any session open on the card (same card tag, same repo root,
-// not a hub) refuses it with a BusyError, whatever its status or step: an
-// idle session is not proof its step finished. A brainstorm writes spec.md
-// before the human approves it and then goes on to the plan itself, and an
-// sdd that asks its question in chat reads idle. A card with an open
-// session advances in that session, or after it is closed. opt is called
-// only once every refusal check has passed, since resolving it writes
-// files.
+// not a hub) refuses it with a BusyError, whatever its step, unless it is
+// idle and marked finished: plain idle is not proof its step ended (a
+// brainstorm writes spec.md before the human approves it, and an sdd that
+// asks in chat reads idle), but the finished mark is, since the session's
+// own skill sets it after the human's yes and typing into the session
+// clears it. A card with any other open session advances in that session,
+// or after it is closed. opt is called only once every refusal check has
+// passed, since resolving it writes files.
 func Launch(tm Tmux, repo, slug string, opt func() LaunchOptions) (string, error) {
 	c, err := work.Get(repo, slug)
 	if err != nil {
@@ -59,8 +61,13 @@ func Launch(tm Tmux, repo, slug string, opt func() LaunchOptions) (string, error
 			seen[p.Session] = true
 			names = append(names, p.Session)
 		}
-		if carries(p, repo, slug) {
+		if carries(p, repo, slug) && !(p.Finished && StatusWord(hub.StatusFor(p)) == "idle") {
 			return "", &BusyError{p.Session}
+		}
+	}
+	if step == "sdd" {
+		if err := overlap(repo, slug); err != nil {
+			return "", err
 		}
 	}
 	o := opt()
@@ -73,6 +80,43 @@ func Launch(tm Tmux, repo, slug string, opt func() LaunchOptions) (string, error
 		return "", err
 	}
 	return name, nil
+}
+
+// OverlapError says the card's plan declares a file another run holds,
+// which refuses the launch: /coop:sdd would stop on the same claim a moment
+// later, in a session nobody is watching.
+type OverlapError struct{ Run, Path string }
+
+func (e *OverlapError) Error() string {
+	return "plan overlaps run " + e.Run + ": " + e.Path
+}
+
+// overlap checks slug's plan against every other run's claim. A plan that
+// declares no files is checked against nothing.
+func overlap(repo, slug string) error {
+	files, err := work.PlanFiles(repo, slug)
+	if err != nil || len(files) == 0 {
+		return err
+	}
+	claims, err := work.Claims(repo)
+	if err != nil {
+		return err
+	}
+	for _, c := range claims {
+		if c.Slug == slug {
+			continue
+		}
+		held := map[string]bool{}
+		for _, p := range c.Paths {
+			held[p] = true
+		}
+		for _, f := range files {
+			if held[f] {
+				return &OverlapError{Run: c.Slug, Path: f}
+			}
+		}
+	}
+	return nil
 }
 
 // carries reports whether p is a non-hub pane of repo tagged with slug.

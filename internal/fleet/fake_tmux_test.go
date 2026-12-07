@@ -19,8 +19,6 @@ type fakeTmux struct {
 	setErr   error
 	setErrOn string // option name setErr applies to; "" for all
 	listErr  error
-	optErr   error  // PaneOption fails with it when set
-	optReads int    // PaneOption calls
 	onNew    func() // runs after NewSession records a session
 }
 
@@ -67,12 +65,4 @@ func (f *fakeTmux) UnsetPaneOption(pane, name string) error {
 	f.unset = append(f.unset, pane+"/"+name)
 	delete(f.opts, pane+"/"+name)
 	return nil
-}
-
-func (f *fakeTmux) PaneOption(pane, name string) (string, error) {
-	f.optReads++
-	if f.optErr != nil {
-		return "", f.optErr
-	}
-	return f.opts[pane+"/"+name], nil
 }

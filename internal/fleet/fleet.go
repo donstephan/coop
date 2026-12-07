@@ -17,14 +17,11 @@ type Tmux interface {
 	ActivePane(session string) (string, error)
 	SetPaneOption(pane, name, value string) error
 	UnsetPaneOption(pane, name string) error
-	PaneOption(pane, name string) (string, error)
 }
 
-// StepMarker is the pane option naming the step a card's session was
-// launched for (brainstorm, plan or sdd), set beside hub.CardMarker. Like
-// every coop option it is not a boundary: anything on the socket can
-// rewrite it.
-const StepMarker = "@coop_step"
+// StepMarker is hub.StepMarker, kept so callers here need not import it
+// for the one name.
+const StepMarker = hub.StepMarker
 
 // StepOf is the step that takes a card at stage onward, "" for a stage with
 // nothing to launch.

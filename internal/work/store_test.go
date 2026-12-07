@@ -399,7 +399,7 @@ func TestGrants(t *testing.T) {
 	want := []string{"coop work add", "coop work ls", "coop work path",
 		"coop work run", "coop work claims", "coop work ledger", "coop work unpark",
 		"coop work launch", "coop work sessions", "coop work watch", "coop work round",
-		"coop work finished"}
+		"coop work finished", "coop work status", "coop work approve"}
 	got := Grants()
 	if !reflect.DeepEqual(got, want) {
 		t.Fatalf("got %v", got)
@@ -419,7 +419,7 @@ func TestGrants(t *testing.T) {
 func TestBareGrants(t *testing.T) {
 	want := []string{"coop work ls", "coop work claims", "coop work ledger",
 		"coop work sessions", "coop work watch", "coop work round",
-		"coop work finished"}
+		"coop work finished", "coop work status"}
 	got := BareGrants()
 	if !reflect.DeepEqual(got, want) {
 		t.Fatalf("got %v", got)
@@ -513,5 +513,15 @@ func TestParkedWithoutDate(t *testing.T) {
 	writeFile(t, filepath.Join(Root(repo), "alpha", "parked.md"), "someday\n")
 	if c, _ := Get(repo, "alpha"); !c.Parked || c.ParkedOn != "" {
 		t.Fatalf("got parked=%v on=%q", c.Parked, c.ParkedOn)
+	}
+}
+
+func TestRoundFile(t *testing.T) {
+	repo := t.TempDir()
+	if got, want := RoundFile(repo), filepath.Join(repo, ".coop", "commander", "round.md"); got != want {
+		t.Fatalf("got %q, want %q", got, want)
+	}
+	if _, err := os.Stat(filepath.Join(repo, ".coop")); !os.IsNotExist(err) {
+		t.Fatalf("RoundFile created .coop: %v", err)
 	}
 }

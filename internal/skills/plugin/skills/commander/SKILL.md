@@ -1,6 +1,6 @@
 ---
 name: commander
-description: Use when your partner runs /coop:commander, or asks to "keep my sessions busy", "dispatch cards", or have the work store's cards picked up automatically. Proposes a round of cards, and once it is approved starts each card's next step in a session of its own as slots free up, wakes on stage changes and stopped sessions, and reports what finished, what is running and what is waiting on your partner. Never types into another session and never runs git.
+description: Use when your partner runs /coop:commander, or asks to "keep my sessions busy", "dispatch cards", or have the work store's cards picked up automatically. Proposes a round of cards, and once it is approved starts each card's next step in a session of its own as slots free up, wakes when a slot frees or a card becomes launchable, and reports what finished, what is running and what is waiting on your partner. Never types into another session and never runs git.
 ---
 
 # Commander
@@ -20,7 +20,7 @@ never close it.
 Arguments: `$ARGUMENTS`
 
 - empty → **Start**
-- `wake` → **Wake** (the heartbeat calls this)
+- `wake` → **Heartbeat**
 
 ## Commands
 
@@ -32,28 +32,62 @@ plain command.
   ending `[after <slug>]` is a **waiting** card whatever its stage label
   says (an inbox one reads `waiting`; a planned one still reads `planned`);
   parked cards are hidden.
+- `coop work status` — the round with every card already classified, read
+  fresh each time. Tab-separated lines: `round`, then limit, in flight and
+  free; one numbered line per round entry (position, disposition, slug, the
+  step it was approved for, the card's stage with its progress, and for a
+  card with a session its name, status and age; a `blocked` line ends
+  `after <slug>`); `unreadable` for a `round.md` line it could not parse;
+  `session` for this repo's sessions that carry no round card; `offer` for
+  open cards not in the round that a refill could add. With no `round.md`
+  it prints `no round`. It writes nothing. The disposition is one of, with what it means for the report:
+  - `running` — a step is in flight. Holds a slot. `▶`.
+  - `stopped` — its session is idle before its step's stage was reached.
+    Holds a slot. "your turn", with its session name.
+  - `plan-review` — a plan is written. No slot. With a session: "your
+    turn: review plan in `<session>`". A plan is reviewed where it was
+    written, and approving it there is what releases it: its session marks
+    itself finished, the card turns `ready` and the run starts in a fresh
+    session. The approval is recorded on the card, so it holds after that
+    session is closed. You never start sdd on a plan your partner has not
+    approved. With no session and no approval: "plan ready, its session
+    has ended — say so and I'll change its step to sdd".
+  - `review` — the run is finished. No slot. "your turn: review, then
+    `/coop:ledger close`".
+  - `done` — finished. No slot. `✓`.
+  - `finished` — its session ran its skill to the end without taking the
+    card further (a brainstorm left for later). No slot. "session
+    finished without taking the card further: close `<session>`, or drop
+    the card".
+  - `ready` — can be launched now. No slot yet.
+  - `blocked` — waiting on its `after:` card. No slot. Under "next", with
+    what it waits on.
+  - `parked`, `missing` — parked, or the slug names no card. No slot.
+    Under "next", or as they are.
 - `coop work sessions` — one line per session in this repo (sessions in
-  other repos are not listed), tab-separated: name, card
-  slug (`-` for none), the step it was launched for (`brainstorm`, `plan`
-  or `sdd`; `-` for none), status (`busy`, `waiting` or `idle`) and age. A
-  session's card and step are the ones it was launched on.
+  other repos are not listed), tab-separated: name, card slug (`-` for
+  none), the step it was launched for, status (`busy`, `waiting` or
+  `idle`) and age. `status` already folds this in; you need it only for
+  Start.
 - `coop work claims` — every run holding files: its slug and date, then its
   manifest paths indented.
 - `coop work launch <slug>` — starts a session on the card's next step
   (inbox → `/coop:brainstorm`, specced → `/coop:plan`, planned or
   implementing → `/coop:sdd`) and prints its name. When a session is
   already open on the card it refuses (`<slug> is running in <session>` on
-  stderr) — every time, idle or not, so you never need to guess whether a
-  session is finished. A card with a session open advances in that session
-  or after your partner closes it. It also refuses when the card is
-  waiting, parked, in review or done.
-- `coop work watch` — blocks until something you act on changes, then
-  prints one line per change and exits (see Waking). Only one runs per
-  repo: if one is already live, it prints `running` and exits at once.
+  stderr), unless that session is idle and marked finished: then its work
+  is over and `launch` starts beside it. An idle session that is not
+  marked finished is not proof its step finished, so a card with one
+  advances in that session or after your partner closes it. It also
+  refuses when the card is waiting, parked, in review or done, and when
+  the plan it would run declares a file another run holds (`<slug>
+  overlaps <other slug>: <path>`).
+- `coop work watch` — blocks until a slot frees or a card becomes
+  launchable into a free slot, then prints one line per trigger and exits (see
+  Waking). Only one runs per repo: if one is already live, it prints
+  `running` and exits at once.
 - `coop work round` — prints the directory `round.md` lives in. It ignores
   itself, so the round is never committed.
-- `coop work path <slug>` — the card's directory, for reading its
-  `plan.md`.
 
 ## The round
 
@@ -85,18 +119,16 @@ for launch and not launched; name it under "next" with what it waits on.
 **You write `round.md` only when your partner approves or edits the round.**
 They are present then, so the prompt to write it costs nothing. It holds
 the approved order, the limit and each card's approved first step — nothing
-else. A wake never writes it: which step a card is on now is worked out each
-wake from the cards' stages and the step column of `coop work sessions`,
-never stored and never taken from memory. You write no other file.
+else. A wake never writes it: which step a card is on now comes from `coop work
+status` each wake, never stored and never taken from memory. You write no other file.
 
 ## Start
 
-1. If `round.md` already exists in the directory `coop work round` prints,
-   read it and show your partner the round and where it stands now: run
-   steps 3 and 4 of a **Wake** and give its report, but **launch nothing**
-   and arm no watch. Ask whether to carry on with that round or propose a
-   new one. Nothing launches before they answer; carrying on goes to step
-   5, a new round to step 2.
+1. Run `coop work status`. If it prints a round, show your partner the
+   round and where it stands now with a **Wake**'s report, but **launch
+   nothing** and arm no watch. Ask whether to carry on with that round or
+   propose a new one. Nothing launches before they answer; carrying on goes
+   to step 5, a new round to step 2. On `no round`, go to step 2.
 2. Otherwise run `coop work ls`, `coop work sessions` and `coop work
    claims`. Propose a round: the eligible cards in the order you would run
    them, the step each gets, and the limit. Note any card whose files
@@ -117,94 +149,54 @@ Whenever your partner edits the round later, rewrite `round.md` and run a
 ## Waking
 
 `coop work watch` runs as a Bash command **in the background**; the harness
-wakes you when it exits. It prints:
+wakes you when it exits. It exits only when a slot is free and a round card
+stopped holding one, became `ready`, or the limit went up. It prints:
 
-- `stage <slug> <old> <new>` — a card's stage changed;
-- `idle <session> <slug>` — a session on a card went idle;
-- `ended <session> <slug>` — a session on a card is gone;
-- `timeout` — nothing changed for 30 minutes;
+- `<disposition> <slug>` — a round card that triggered, with the
+  disposition it has now;
+- `limit <old> <new>` — the limit was raised in `round.md`;
+- `timeout` — nothing triggered for 4 hours;
+- `no round` — there is no `round.md`, so there is nothing to watch;
 - `running` — another watch is already live, so this one did nothing.
 
-A session flipping between busy and waiting does not wake you: that happens
-on every permission prompt, and your partner already sees it on the row in
-coop.
+A worker stopping on your partner, resuming, or your partner talking in
+its plan session does not wake you, and neither does anything outside the
+round.
 
-On `stage`, `idle`, `ended` or `timeout`, run a **Wake**. On `running`, do
-nothing at all — the live watch will wake you. A watch that exits non-zero
-gets one line in the next report and is armed once more; if that one fails
-too, leave it to the heartbeat rather than retrying.
+On any line but `running`, run a **Wake**. On `running`, do nothing at all
+— the live watch will wake you. A watch that exits non-zero gets one line
+in the next report and is armed once more; if that one fails too, leave it
+to the heartbeat rather than retrying.
+
+## Heartbeat
+
+Run `coop work watch` **in the background**. If it prints `running`, stop
+there and say nothing: the live watch would have woken you had anything
+changed. Otherwise the watch was lost and is now armed again — carry on
+with a **Wake** from step 2.
 
 ## Wake
 
 1. Run `coop work watch` **in the background**, before anything else, so
    nothing that changes while you work is missed. If it prints `running`,
    a watch is already live — leave it be and carry on.
-2. Read `round.md` from the directory `coop work round` prints — read it
-   every time rather than trusting memory. No `round.md` → say there is no
-   round and stop.
-3. Run `coop work ls`, `coop work sessions` and `coop work claims`.
-4. For each round card, find its session in `coop work sessions` (the one
-   carrying its slug). Its step column is the step in flight on the card;
-   decide where the card is from that and the card's stage, never from what
-   you remember launching:
-   - **Implementing:** sdd is in flight, whatever the session's step says,
-     until the card reaches **review**, which frees the slot and goes to
-     "your turn: review, then `/coop:ledger close`".
-   - **Session on `plan`:** running while the card is specced. Idle with
-     the card **still specced**, it has stopped on your partner: "your
-     turn" with its session name, and it keeps its slot. Idle with the card
-     **planned**, the plan is done: it goes in the report as "your turn:
-     review plan in `<session>`" and **holds no slot**, so a slow review
-     does not leave capacity idle. Your partner reviews in that session
-     and, when satisfied, tells it to go; `/coop:sdd` then runs there.
-     **You never start sdd on a plan the round launched** — a card whose
-     round step is `plan` or `brainstorm` and is now planned is your
-     partner's until it shows up implementing. Planned with no session on
-     the card → "your turn: plan ready, its session has ended".
-   - **Session on `brainstorm`:** the step column keeps reading
-     `brainstorm` for the session's whole life, so go by the card's stage.
-     Idle at inbox or specced, it has stopped on your partner (a spec is
-     written before they approve it): "your turn" with its session name,
-     and it keeps its slot. **You never launch plan on a card whose
-     brainstorm session is open** — once the design is approved that
-     session writes the plan itself. Idle with the card planned, it is a
-     finished plan like any other: "your turn: review plan in `<session>`",
-     no slot held. Specced or planned with no session on the card, it is
-     an ordinary round card again. A
-     brainstorm that becomes a small change runs `/coop:tdd` in the same
-     session with no `run.md`, so `claims` cannot see what it touches —
-     keep its slot held until the card reaches review, and flag it as
-     touching unknown files.
-   - **Session on `sdd`:** in flight; a card the round started at `sdd`
-     moves to implementing as soon as the run begins.
-   - **Stopped on your partner:** a session idle or waiting before its
-     step's stage is reached (a plan session idle at specced, a brainstorm
-     idle at inbox or specced, an sdd session idle at implementing because it asked
-     its question in chat, which reads idle rather than waiting) has
-     stopped on a question. It goes in "your turn" with its session name,
-     not under finished, and keeps its slot. `coop work launch` refuses a
-     second session on the card anyway.
-   - **No session, step not finished:** the session ended early; the card
-     is an ordinary round card again and will be launched when its turn
-     comes. Say so, so your partner can drop it from the round if they
-     closed it on purpose.
+2. Run `coop work status`. `no round` → say there is no round and stop.
+3. Launch the `ready` entries in round order with `coop work launch
+   <slug>`, one at a time, until `free` is used up. If `launch` refuses
+   with `overlaps`, skip the card and say which run holds which file; it
+   is tried again each wake, though a run outside the round finishing
+   does not itself wake you. If `launch` refuses with `is running in <session>`, report "your turn: <card> has a
+   session open (<session>)" and skip the card this wake — never try to
+   work around it. Any other refusal: report its line and move on.
+4. If slots remain and nothing is `ready`, work out a **Refill** (below)
+   from the `offer` lines for the report.
+5. Report, each disposition as the legend under Commands says. `missing`
+   and `unreadable` lines are reported as they are.
 
-   A busy or waiting session on a card outside the round is your
-   partner's; list it, don't count it.
-5. **Fill free slots** in round order with `coop work launch <slug>`, one
-   at a time, until in flight reaches the limit. Skip any card whose `ls`
-   line ends `[after <slug>]`. Your partner telling a plan session to go
-   can take in flight one over the limit; then launch nothing until it
-   drops back under. Before launching sdd, read `plan.md` from the
-   directory `coop work path <slug>` prints and compare its `Files:` with
-   every other run's paths in `claims`. On an overlap, skip the card and
-   say which run holds which file. If `launch` refuses with `is running in
-   <session>`, report "your turn: <card> has a session open (<session>)"
-   and skip the card this wake — never try to work around it. Any other
-   refusal: report its line and move on to the next card.
-6. If in flight is under the limit and the round has nothing left you
-   could launch, work out a **Refill** (below) for the report.
-7. Report.
+   A brainstorm session may be implementing a small change through
+   `/coop:tdd` with no `run.md`, so `claims` cannot see what it touches:
+   flag it as touching unknown files. A session not in the round is your
+   partner's: list it, don't count it.
 
 ## Report
 
@@ -232,17 +224,15 @@ prevent. So you offer more as soon as a slot is free, not once everything
 has stopped.
 
 **When:** at the end of a wake's slot filling, in flight is under the limit
-and no round card can be launched. A round card that is waiting on another
+and no round card can be launched. A round card that is blocked on another
 card, stopped on your partner, awaiting their plan review or skipped for a
 file overlap is not launchable, so it does not hold the offer back. With
 every slot free this is simply the next round.
 
-**What:** the eligible cards on the board that are not already in the round
+**What:** the `offer` lines, the eligible cards on the board that are not already in the round
 — specced and planned by default, under the same rules as **Eligible**
 above — in the order you would run them, each with the step it would get.
-Check a planned one's `Files:` against `claims` as you would before
-launching it, and note an overlap rather than dropping the card. No such
-card → say nothing about a refill.
+No such card → say nothing about a refill.
 
 **Ask, in the report's last line**, and launch nothing on it:
 `2 slots free, round has nothing to launch — add <slug> (sdd), <slug> (plan)?`
@@ -267,6 +257,6 @@ the same thing once more; that is fine.
   session is start one with `coop work launch`. A worker's question is
   your partner's: name the session in "your turn".
 - Work around a refused launch. A session open on the card is your
-  partner's to finish or close, and `coop work launch` never starts a
-  second one beside it.
+  partner's to finish or close, and `coop work launch` never starts one
+  beside it unless that session is idle and marked finished.
 - Write any file but `round.md`, or write it during a wake.

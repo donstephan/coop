@@ -74,6 +74,7 @@ type Pane struct {
 	NotifiedMark bool      // @coop_notified — this needs-input episode was announced
 	Card         string    // @coop_card — slug of the card this session was launched on; "" when unset or not a valid slug
 	Finished     bool      // @coop_finished — a skill ran to its end here and nothing is left to do
+	Step         string    // @coop_step — brainstorm, plan or sdd, the step the session was launched for; "" when unset or not one of those
 
 	// Arbiter episode state. The mode is not here: it is a global option
 	// read once per poll with an explicit `show -gv` (see ArbiterMode),
@@ -167,15 +168,26 @@ const (
 	// it when the human comes back — a new prompt, or the conversation
 	// started over. Not a boundary either: a forged value dims a row.
 	FinishedMarker = "@coop_finished"
+
+	// StepMarker names the step (brainstorm, plan or sdd) a card's session
+	// was launched for, set beside CardMarker. Read through paneFormat, so
+	// a step costs no tmux call of its own. Not a boundary: a forged value
+	// gets a wrong step column or a wrong refusal.
+	StepMarker = "@coop_step"
 )
+
+// ValidStep reports whether s is a step coop launches a session for.
+func ValidStep(s string) bool {
+	return s == "brainstorm" || s == "plan" || s == "sdd"
+}
 
 // \x1f (unit separator) can't appear in titles or session names; \t can.
 // The trailing user options render as "" when unset.
-const paneFormat = "#{session_name}\x1f#{pane_id}\x1f#{pane_pid}\x1f#{pane_title}\x1f#{window_bell_flag}\x1f#{pane_current_command}\x1f#{session_created}\x1f#{session_path}\x1f#{" + HubMarker + "}\x1f#{" + WorkingMarker + "}\x1f#{" + DoneSinceMarker + "}\x1f#{" + NotifiedMarker + "}\x1f#{" + ArbiterNoteMarker + "}\x1f#{" + ArbiterSuggestMarker + "}\x1f#{" + ClaudeStatusMarker + "}\x1f#{" + ClaudeSinceMarker + "}\x1f#{" + ClaudeSessionMarker + "}\x1f#{" + ClaudeCWDMarker + "}\x1f#{" + CardMarker + "}\x1f#{" + FinishedMarker + "}"
+const paneFormat = "#{session_name}\x1f#{pane_id}\x1f#{pane_pid}\x1f#{pane_title}\x1f#{window_bell_flag}\x1f#{pane_current_command}\x1f#{session_created}\x1f#{session_path}\x1f#{" + HubMarker + "}\x1f#{" + WorkingMarker + "}\x1f#{" + DoneSinceMarker + "}\x1f#{" + NotifiedMarker + "}\x1f#{" + ArbiterNoteMarker + "}\x1f#{" + ArbiterSuggestMarker + "}\x1f#{" + ClaudeStatusMarker + "}\x1f#{" + ClaudeSinceMarker + "}\x1f#{" + ClaudeSessionMarker + "}\x1f#{" + ClaudeCWDMarker + "}\x1f#{" + CardMarker + "}\x1f#{" + FinishedMarker + "}\x1f#{" + StepMarker + "}"
 
 // paneFields is paneFormat's field count. parsePanes drops any line that
 // does not have exactly this many, so the two must move together.
-const paneFields = 20
+const paneFields = 21
 
 // escapedSep is what tmux ≤ 3.4 prints instead of the \x1f separator:
 // those versions run -F output through vis(3), so every non-printable
@@ -220,6 +232,9 @@ func parsePanes(out string) []Pane {
 			NotifiedMark: f[11] == "1",
 			ArbiterNote:  f[12], ArbiterSuggest: f[13],
 			Finished: f[19] == "1",
+		}
+		if ValidStep(f[20]) {
+			p.Step = f[20]
 		}
 		if work.ValidSlug(f[18]) {
 			p.Card = f[18]

@@ -5,206 +5,205 @@ import (
 	"reflect"
 	"testing"
 	"time"
-
-	"coop/internal/hub"
-	"coop/internal/work"
 )
 
-func snapOf(stage work.Stage, status string) Snapshot {
-	s := Snapshot{Stages: map[string]work.Stage{"alpha": stage}, Tagged: map[string]Session{}, Live: map[string]bool{}}
-	if status != "" {
-		s.Tagged["%1"] = Session{Name: "sprocket-v2-alpha", Pane: "%1", Card: "alpha", Status: status}
-		s.Live["%1"] = true
+func l(slug string, d Disposition) Line { return Line{Entry: Entry{Slug: slug}, Disposition: d} }
+
+func ls(slug string, d Disposition) Line {
+	line := l(slug, d)
+	line.Session = &Session{Name: "sprocket-v2-" + slug, Card: slug}
+	return line
+}
+
+func st(limit int, lines ...Line) Status {
+	s := Status{Limit: limit}
+	for i := range lines {
+		lines[i].Pos = i + 1
+		if lines[i].Disposition.HoldsSlot() {
+			s.InFlight++
+		}
 	}
+	s.Lines = lines
+	s.Free = max(0, limit-s.InFlight)
 	return s
 }
 
-// changes is Changes for a single step, where base and prev are one poll.
-func changes(old, cur Snapshot) []string { return Changes(old, old, cur) }
-
-func TestChangesStage(t *testing.T) {
-	got := changes(snapOf(work.StagePlanned, ""), snapOf(work.StageImplementing, ""))
-	if want := []string{"stage alpha planned implementing"}; !reflect.DeepEqual(got, want) {
-		t.Errorf("got %v, want %v", got, want)
+func TestWake(t *testing.T) {
+	cases := []struct {
+		name      string
+		prev, cur Status
+		seen      map[string]bool
+		want      []string
+	}{
+		{"running reaches review", st(1, l("alpha", Running)), st(1, l("alpha", Review)), nil, []string{"review alpha"}},
+		{"running reaches done", st(1, l("alpha", Running)), st(1, l("alpha", Done)), nil, []string{"done alpha"}},
+		{"plan finishes", st(1, l("alpha", Running)), st(1, ls("alpha", PlanReview)), nil, []string{"plan-review alpha"}},
+		{"plan chat goes idle again", st(1, l("alpha", Running)), st(1, ls("alpha", PlanReview)), map[string]bool{"alpha": true}, nil},
+		{"plan session ends after a chat", st(1, l("alpha", Running)), st(1, l("alpha", PlanReview)), map[string]bool{"alpha": true}, []string{"plan-review alpha"}},
+		{"plan approved", st(1, l("alpha", Running)), st(1, ls("alpha", Ready)), nil, []string{"ready alpha"}},
+		{"brainstorm left for later", st(1, l("alpha", Running)), st(1, ls("alpha", Finished)), nil, []string{"finished alpha"}},
+		{"session dies on a launched card", st(1, l("alpha", Running), l("beta", Ready)), st(1, l("alpha", Ready), l("beta", Ready)), nil, []string{"ready alpha"}},
+		{"stopped card is parked", st(1, l("alpha", Stopped)), st(1, l("alpha", Parked)), nil, []string{"parked alpha"}},
+		{"goes idle on the human", st(1, l("alpha", Running)), st(1, l("alpha", Stopped)), nil, nil},
+		{"resumes", st(1, l("alpha", Stopped)), st(1, l("alpha", Running)), nil, nil},
+		{"human answers in a plan session", st(2, ls("alpha", PlanReview)), st(2, l("alpha", Running)), nil, nil},
+		{"blocked becomes ready, slot free", st(1, l("alpha", Blocked)), st(1, l("alpha", Ready)), nil, []string{"ready alpha"}},
+		{"blocked becomes ready, no slot", st(1, l("alpha", Blocked), l("beta", Running)), st(1, l("alpha", Ready), l("beta", Running)), nil, nil},
+		{"ready stays ready", st(1, l("alpha", Ready)), st(1, l("alpha", Ready)), nil, nil},
+		{"over the limit drops to it", st(1, l("alpha", Running), l("beta", Running)), st(1, l("alpha", Review), l("beta", Running)), nil, nil},
+		{"limit lowered under in flight", st(2, l("alpha", Running), l("beta", Running)), st(1, l("alpha", Running), l("beta", Running)), nil, nil},
+		{"entry added", st(2, l("alpha", Running)), st(2, l("alpha", Running), l("beta", Ready)), nil, nil},
+		{"entry removed while running", st(1, l("alpha", Running)), st(1), nil, nil},
+		{"two at once, round order", st(2, l("alpha", Running), l("beta", Running)), st(2, l("alpha", Review), l("beta", Done)), nil, []string{"review alpha", "done beta"}},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			if got := Wake(c.prev, c.prev, c.cur, c.seen); !reflect.DeepEqual(got, c.want) {
+				t.Errorf("got %v, want %v", got, c.want)
+			}
+		})
 	}
 }
 
-func TestChangesIgnoresBusyWaitingFlip(t *testing.T) {
-	busy, waiting := snapOf(work.StagePlanned, "busy"), snapOf(work.StagePlanned, "waiting")
-	if got := changes(busy, waiting); len(got) != 0 {
-		t.Errorf("busy->waiting: %v", got)
-	}
-	if got := changes(waiting, busy); len(got) != 0 {
-		t.Errorf("waiting->busy: %v", got)
+func TestWakeLimitRaised(t *testing.T) {
+	base := st(1, l("alpha", Running), l("beta", Ready))
+	cur := st(2, l("alpha", Running), l("beta", Ready))
+	if got := Wake(base, base, cur, nil); !reflect.DeepEqual(got, []string{"limit 1 2"}) {
+		t.Fatalf("got %v", got)
 	}
 }
 
-func TestChangesReportsIdle(t *testing.T) {
-	got := changes(snapOf(work.StagePlanned, "busy"), snapOf(work.StagePlanned, "idle"))
-	if want := []string{"idle sprocket-v2-alpha alpha"}; !reflect.DeepEqual(got, want) {
-		t.Errorf("got %v, want %v", got, want)
+// The limit is compared with the baseline, a card with the previous tick.
+func TestWakeLimitAgainstBase(t *testing.T) {
+	base := st(1, l("alpha", Running), l("beta", Ready))
+	prev := st(2, l("alpha", Running), l("beta", Ready))
+	if got := Wake(base, prev, prev, nil); !reflect.DeepEqual(got, []string{"limit 1 2"}) {
+		t.Fatalf("got %v", got)
 	}
 }
 
-func TestChangesReportsEndedSession(t *testing.T) {
-	got := changes(snapOf(work.StagePlanned, "busy"), snapOf(work.StagePlanned, ""))
-	if want := []string{"ended sprocket-v2-alpha alpha"}; !reflect.DeepEqual(got, want) {
-		t.Errorf("got %v, want %v", got, want)
+// Raised, but every slot is still taken: nothing to launch into.
+func TestWakeLimitRaisedNoFreeSlot(t *testing.T) {
+	three := []Line{l("alpha", Running), l("beta", Running), l("gamma", Running)}
+	base := st(1, three...)
+	cur := st(2, three...)
+	if got := Wake(base, base, cur, nil); got != nil {
+		t.Fatalf("got %v", got)
 	}
 }
 
-// A pane that loses its tag but lives on has not ended.
-func TestChangesUntaggedPaneHasNotEnded(t *testing.T) {
-	cur := snapOf(work.StagePlanned, "")
-	cur.Live["%1"] = true
-	if got := changes(snapOf(work.StagePlanned, "idle"), cur); len(got) != 0 {
-		t.Errorf("got %v", got)
-	}
-}
-
-// Stages are compared with base, not the previous poll.
-func TestChangesStageAgainstBase(t *testing.T) {
-	base := snapOf(work.StageSpecced, "")
-	moved := snapOf(work.StagePlanned, "")
-	got := Changes(base, moved, moved)
-	if want := []string{"stage alpha specced planned"}; !reflect.DeepEqual(got, want) {
-		t.Errorf("got %v, want %v", got, want)
-	}
-}
-
-func TestChangesIgnoresNewCardsAndSessions(t *testing.T) {
-	old := Snapshot{Stages: map[string]work.Stage{}, Tagged: map[string]Session{}}
-	if got := changes(old, snapOf(work.StagePlanned, "busy")); len(got) != 0 {
-		t.Errorf("got %v", got)
-	}
-}
-
-func TestSnapFiltersRepo(t *testing.T) {
-	repo, other := newRepo(t), newRepo(t)
-	slug := addCard(t, repo, "fix thing", work.AddOptions{})
-	tagged := func(session, id, path, card string) hub.Pane {
-		p := claudePane(session, id, "busy")
-		p.Path, p.Card = path, card
-		return p
-	}
-	tm := &fakeTmux{panes: []hub.Pane{
-		tagged("mine", "%1", repo, slug),
-		tagged("elsewhere", "%2", other, slug),
-		tagged("untagged", "%3", repo, ""),
-	}}
-	snap, err := Snap(tm, repo)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, ok := snap.Tagged["%1"]; !ok || len(snap.Tagged) != 1 {
-		t.Errorf("Tagged = %+v", snap.Tagged)
-	}
-	if want := map[string]bool{"%1": true, "%3": true}; !reflect.DeepEqual(snap.Live, want) {
-		t.Errorf("Live = %+v", snap.Live)
-	}
-	if snap.Stages[slug] != work.StageInbox {
-		t.Errorf("Stages = %+v", snap.Stages)
-	}
-}
-
-// Snap runs every second, so it must not read a step per tagged pane.
-func TestSnapReadsNoSteps(t *testing.T) {
-	repo := newRepo(t)
-	slug := addCard(t, repo, "fix thing", work.AddOptions{})
-	p := claudePane("mine", "%1", "busy")
-	p.Path, p.Card = repo, slug
-	tm := &fakeTmux{panes: []hub.Pane{p}, optErr: errors.New("step read")}
-	snap, err := Snap(tm, repo)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if s := snap.Tagged["%1"]; s.Step != "" || s.Card != slug {
-		t.Errorf("Tagged = %+v", snap.Tagged)
-	}
-	if tm.optReads != 0 {
-		t.Errorf("PaneOption called %d times", tm.optReads)
-	}
-}
-
-func TestWatchReturnsFirstChange(t *testing.T) {
-	snaps := []Snapshot{snapOf(work.StagePlanned, ""), snapOf(work.StagePlanned, ""), snapOf(work.StageImplementing, "")}
-	i, sleeps := 0, 0
-	got, err := Watch(
-		func() (Snapshot, error) { s := snaps[i]; i++; return s, nil },
-		func(time.Duration) { sleeps++ },
-		time.Now, time.Hour)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if want := []string{"stage alpha planned implementing"}; !reflect.DeepEqual(got, want) {
-		t.Errorf("got %v, want %v", got, want)
-	}
-	if sleeps != 2 {
-		t.Errorf("sleeps = %d, want 2", sleeps)
-	}
-}
-
-func watchSeq(t *testing.T, snaps ...Snapshot) []string {
+// watchSeq feeds Watch a scripted read; a nil entry is a tick with no round.
+func watchSeq(t *testing.T, sleeps *int, seq ...*Status) []string {
 	t.Helper()
 	i := 0
 	got, err := Watch(
-		func() (Snapshot, error) {
-			if i == len(snaps) {
-				t.Fatalf("polled past the last snapshot")
+		func() (Status, bool, error) {
+			if i == len(seq) {
+				t.Fatalf("polled past the last read")
 			}
-			s := snaps[i]
+			s := seq[i]
 			i++
-			return s, nil
+			if s == nil {
+				return Status{}, false, nil
+			}
+			return *s, true, nil
 		},
-		func(time.Duration) {}, time.Now, time.Hour)
+		func(time.Duration) { *sleeps++ }, time.Now, time.Hour)
 	if err != nil {
 		t.Fatal(err)
 	}
 	return got
 }
 
-// idle in base, busy next poll, idle the poll after: a finished turn the
-// base snapshot alone cannot see.
-func TestWatchIdleAfterBusy(t *testing.T) {
-	got := watchSeq(t,
-		snapOf(work.StagePlanned, "idle"),
-		snapOf(work.StagePlanned, "busy"),
-		snapOf(work.StagePlanned, "idle"))
-	if want := []string{"idle sprocket-v2-alpha alpha"}; !reflect.DeepEqual(got, want) {
-		t.Errorf("got %v, want %v", got, want)
+func sp(s Status) *Status { return &s }
+
+func TestWatchNoRoundExitsAtOnce(t *testing.T) {
+	sleeps := 0
+	got := watchSeq(t, &sleeps, nil)
+	if !reflect.DeepEqual(got, []string{"no round"}) || sleeps != 0 {
+		t.Errorf("got %v after %d sleeps", got, sleeps)
 	}
 }
 
-// A pane tagged after base is tracked from its first sighting: appearing
-// says nothing, going idle afterwards does.
-func TestWatchTracksPaneTaggedAfterBase(t *testing.T) {
-	got := watchSeq(t,
-		snapOf(work.StagePlanned, ""),
-		snapOf(work.StagePlanned, "busy"),
-		snapOf(work.StagePlanned, "idle"))
-	if want := []string{"idle sprocket-v2-alpha alpha"}; !reflect.DeepEqual(got, want) {
-		t.Errorf("got %v, want %v", got, want)
+func TestWatchReturnsFirstWake(t *testing.T) {
+	sleeps := 0
+	got := watchSeq(t, &sleeps,
+		sp(st(1, l("alpha", Running))), sp(st(1, l("alpha", Running))), sp(st(1, l("alpha", Review))))
+	if !reflect.DeepEqual(got, []string{"review alpha"}) || sleeps != 2 {
+		t.Errorf("got %v after %d sleeps", got, sleeps)
 	}
 }
 
-func TestWatchEndedWhenPaneGone(t *testing.T) {
-	got := watchSeq(t,
-		snapOf(work.StagePlanned, "busy"),
-		snapOf(work.StagePlanned, "busy"),
-		snapOf(work.StagePlanned, ""))
-	if want := []string{"ended sprocket-v2-alpha alpha"}; !reflect.DeepEqual(got, want) {
-		t.Errorf("got %v, want %v", got, want)
+func TestWatchPlanChatStaysQuiet(t *testing.T) {
+	pr, run := sp(st(1, ls("alpha", PlanReview))), sp(st(1, l("alpha", Running)))
+	clock := launchNow
+	i := 0
+	seq := []*Status{pr, run, pr, run, pr}
+	got, err := Watch(
+		func() (Status, bool, error) {
+			s := seq[min(i, len(seq)-1)]
+			i++
+			return *s, true, nil
+		},
+		func(d time.Duration) { clock = clock.Add(d) },
+		func() time.Time { return clock },
+		10*time.Second)
+	if err != nil || !reflect.DeepEqual(got, []string{"timeout"}) {
+		t.Errorf("got %v, %v", got, err)
+	}
+}
+
+func TestWatchPlanFinishWakesOnce(t *testing.T) {
+	sleeps := 0
+	got := watchSeq(t, &sleeps, sp(st(1, l("alpha", Running))), sp(st(1, ls("alpha", PlanReview))))
+	if !reflect.DeepEqual(got, []string{"plan-review alpha"}) {
+		t.Errorf("got %v", got)
+	}
+}
+
+func TestWatchRoundVanishesMidWatch(t *testing.T) {
+	sleeps := 0
+	got := watchSeq(t, &sleeps,
+		sp(st(1, l("alpha", Running))), nil, nil, sp(st(1, l("alpha", Running))), sp(st(1, l("alpha", Review))))
+	if !reflect.DeepEqual(got, []string{"review alpha"}) || sleeps != 4 {
+		t.Errorf("got %v after %d sleeps", got, sleeps)
+	}
+}
+
+func TestWatchRoundEmptiedMidWatch(t *testing.T) {
+	sleeps := 0
+	got := watchSeq(t, &sleeps,
+		sp(st(1, l("alpha", Running))), sp(st(3)), sp(st(1, l("alpha", Running))), sp(st(1, l("alpha", Review))))
+	if !reflect.DeepEqual(got, []string{"review alpha"}) {
+		t.Errorf("got %v", got)
 	}
 }
 
 func TestWatchTimeout(t *testing.T) {
 	clock := launchNow
 	got, err := Watch(
-		func() (Snapshot, error) { return snapOf(work.StagePlanned, "busy"), nil },
+		func() (Status, bool, error) { return st(1, l("alpha", Running)), true, nil },
 		func(d time.Duration) { clock = clock.Add(d) },
 		func() time.Time { return clock },
 		5*time.Second)
 	if err != nil || !reflect.DeepEqual(got, []string{"timeout"}) {
 		t.Errorf("got %v, %v", got, err)
+	}
+}
+
+func TestWatchReadError(t *testing.T) {
+	boom := errors.New("boom")
+	n := 0
+	_, err := Watch(
+		func() (Status, bool, error) {
+			n++
+			if n == 2 {
+				return Status{}, true, boom
+			}
+			return st(1, l("alpha", Running)), true, nil
+		},
+		func(time.Duration) {}, time.Now, time.Hour)
+	if !errors.Is(err, boom) {
+		t.Errorf("err = %v", err)
 	}
 }

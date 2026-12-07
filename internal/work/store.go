@@ -261,11 +261,21 @@ func RoundDir(repo string) (string, error) {
 	if err := ensureStore(repo); err != nil {
 		return "", err
 	}
-	dir := filepath.Join(repo, ".coop", "commander")
+	dir := roundDirPath(repo)
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		return "", err
 	}
 	return dir, ensureSelfIgnore(dir)
+}
+
+func roundDirPath(repo string) string {
+	return filepath.Join(repo, ".coop", "commander")
+}
+
+// RoundFile is where the commander's approved round lives. Pure: readers
+// must not create the directory.
+func RoundFile(repo string) string {
+	return filepath.Join(roundDirPath(repo), "round.md")
 }
 
 type Claim struct {
@@ -335,13 +345,16 @@ func Claims(repo string) ([]Claim, error) {
 
 // Grants are the rule bodies hub.BashRule renders into the injected settings.
 // `done`, `rm` and `park` are deliberately absent: each hides a card, which
-// is the human's call. `unpark` only brings one back.
+// is the human's call. `unpark` only brings one back. `status` is a read.
+// `approve` records a yes the session already acts on unprompted: it marks
+// itself finished on that same yes, and that mark releases the plan too.
 func Grants() []string {
 	return []string{
 		"coop work add", "coop work ls", "coop work path",
 		"coop work run", "coop work claims", "coop work ledger",
 		"coop work unpark", "coop work launch", "coop work sessions",
 		"coop work watch", "coop work round", "coop work finished",
+		"coop work status", "coop work approve",
 	}
 }
 
@@ -350,7 +363,7 @@ func Grants() []string {
 func BareGrants() []string {
 	return []string{"coop work ls", "coop work claims", "coop work ledger",
 		"coop work sessions", "coop work watch", "coop work round",
-		"coop work finished"}
+		"coop work finished", "coop work status"}
 }
 
 // ErrRunning refuses removing a card whose run/run.md survives: the run

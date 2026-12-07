@@ -23,7 +23,7 @@ func isWorkCmd(args []string) bool {
 }
 
 func workUsage(w io.Writer) {
-	fmt.Fprintln(w, "usage: coop work <add|ls|path|done|rm|park|unpark|run|claims|ledger|launch|sessions|watch|round|finished> [args]")
+	fmt.Fprintln(w, "usage: coop work <add|ls|path|done|rm|park|unpark|run|claims|ledger|launch|sessions|watch|round|finished|status|approve> [args]")
 	fmt.Fprintln(w, "       coop work ledger <add --files a,b [--slug s] summary|ls|close --subject s n...>")
 }
 
@@ -47,6 +47,8 @@ var workFlags = map[string]map[string]bool{
 	"watch":    {"timeout": true},
 	"round":    {},
 	"finished": {},
+	"approve":  {},
+	"status":   {},
 	// The ledger's subverbs, dispatched as "ledger <sub>".
 	"ledger add":   {"files": true, "slug": true},
 	"ledger ls":    {},
@@ -108,7 +110,7 @@ func runWorkCLI(args []string, cwd string, now func() time.Time, stdout, stderr 
 		return 2
 	}
 	switch verb {
-	case "add", "path", "rm", "park", "unpark", "run", "launch":
+	case "add", "path", "rm", "park", "unpark", "run", "launch", "approve":
 		ok = len(pos) == 1
 	case "done":
 		ok = len(pos) >= 1
@@ -134,7 +136,9 @@ func runWorkCLI(args []string, cwd string, now func() time.Time, stdout, stderr 
 		return 2
 	}
 
-	timeout := 30 * time.Minute
+	// Long on purpose: the commander's heartbeat is what recovers a lost
+	// watch, so a short timeout here is a second idle wake for the same job.
+	timeout := 4 * time.Hour
 	if verb == "watch" {
 		if v, set := flags["timeout"]; set {
 			d, err := time.ParseDuration(v)
@@ -224,10 +228,19 @@ func runWorkCLI(args []string, cwd string, now func() time.Time, stdout, stderr 
 			fmt.Fprintf(stderr, "coop work: %s is running in %s\n", pos[0], busy.Session)
 			return 1
 		}
+		var over *fleet.OverlapError
+		if errors.As(err, &over) {
+			fmt.Fprintf(stderr, "coop work: %s overlaps %s: %s\n", pos[0], over.Run, over.Path)
+			return 1
+		}
 		if err != nil {
 			return fail(err)
 		}
 		fmt.Fprintln(stdout, name)
+	case "approve":
+		if err := work.Approve(repo, pos[0]); err != nil {
+			return fail(err)
+		}
 	case "sessions":
 		list, err := fleet.Sessions(fleetTmux(), repo)
 		if err != nil {
@@ -247,7 +260,7 @@ func runWorkCLI(args []string, cwd string, now func() time.Time, stdout, stderr 
 		}
 		defer release()
 		tm := fleetTmux()
-		lines, err := fleet.Watch(func() (fleet.Snapshot, error) { return fleet.Snap(tm, repo) }, fleetSleep, now, timeout)
+		lines, err := fleet.Watch(func() (fleet.Status, bool, error) { return fleet.ReadStatus(tm, repo) }, fleetSleep, now, timeout)
 		if err != nil {
 			return fail(err)
 		}
@@ -260,6 +273,18 @@ func runWorkCLI(args []string, cwd string, now func() time.Time, stdout, stderr 
 			return fail(err)
 		}
 		fmt.Fprintln(stdout, dir)
+	case "status":
+		st, found, err := fleet.ReadStatus(fleetTmux(), repo)
+		if err != nil {
+			return fail(err)
+		}
+		if !found {
+			fmt.Fprintln(stdout, "no round")
+			return 0
+		}
+		for _, l := range fleet.FormatStatus(st, now()) {
+			fmt.Fprintln(stdout, l)
+		}
 	case "ledger":
 		dir, err := work.LedgerDir(repo)
 		if err != nil {

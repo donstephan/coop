@@ -39,7 +39,10 @@ type Card struct {
 	Parked   bool   `json:"parked,omitempty"`
 	ParkedOn string `json:"parked_on,omitempty"`
 	Detail   string `json:"detail,omitempty"` // "4/9" implementing, "7 tasks" planned
-	Preview  string `json:"-"`                // file the board previews for this card
+	// Approved is the human's yes to the plan as it stands, recorded by
+	// Approve; only ever true for a planned card.
+	Approved bool   `json:"approved,omitempty"`
+	Preview  string `json:"-"` // file the board previews for this card
 }
 
 const maxSlug = 80
@@ -188,6 +191,7 @@ func load(repo, slug string, tagged map[string]bool) Card {
 	c.Waiting = waiting(repo, c)
 	c.Parked, c.ParkedOn = parkedOf(dir)
 	c.Detail = detailOf(dir, c.Stage)
+	c.Approved = c.Stage == StagePlanned && approvedOf(dir)
 	c.Preview = previewOf(dir, c.Stage)
 	return c
 }

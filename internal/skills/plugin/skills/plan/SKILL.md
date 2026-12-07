@@ -195,8 +195,10 @@ before anything is implemented. Then name the next step:
 
 There is no choice of execution method: `/coop:sdd` is how a plan runs.
 
-Once your partner says the plan captures what they want, mark this
-session finished, with one command run on its own: `coop work finished`.
+Once your partner says the plan captures what they want, record that with
+`coop work approve <slug>`, run as its own command: it is what lets the
+run start later even after this session is closed. Then mark this
+session finished, with one more command run on its own: `coop work finished`.
 It tells coop's session list there is nothing left to do here — the run
 starts in a session of its own — and your partner typing into this one
 again clears it.
