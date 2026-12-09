@@ -6,91 +6,6 @@ import (
 	"time"
 )
 
-func TestNudgeDetail(t *testing.T) {
-	cases := []struct {
-		name string
-		p    HookPayload
-		want string
-	}{
-		{"bash command", HookPayload{Event: "PermissionRequest", ToolName: "Bash",
-			ToolInput: toolInput("npm test"), PermissionRule: "Bash(npm *)"}, "Bash: npm test"},
-		{"rule fallback", HookPayload{Event: "PermissionRequest", ToolName: "WebFetch",
-			PermissionRule: "WebFetch(domain:example.com)"}, "WebFetch: WebFetch(domain:example.com)"},
-		{"bare tool", HookPayload{Event: "PermissionRequest", ToolName: "Edit"}, "Edit"},
-		{"no payload", HookPayload{Event: "PermissionRequest"}, ""},
-		// A malformed or stripped payload can carry a command with no
-		// tool name — the command alone, not a bare leading "": ".
-		{"command with no tool name", HookPayload{Event: "PermissionRequest",
-			ToolInput: toolInput("npm test")}, "npm test"},
-		{"question", HookPayload{Event: "Notification", NotificationType: "elicitation_dialog"}, "question"},
-		{"agent question", HookPayload{Event: "Notification", NotificationType: "agent_needs_input"}, "agent question"},
-		{"permission notify", HookPayload{Event: "Notification", NotificationType: "permission_prompt"}, "permission"},
-		{"non-waiting event", HookPayload{Event: "Stop"}, ""},
-	}
-	for _, tc := range cases {
-		t.Run(tc.name, func(t *testing.T) {
-			if got := NudgeDetail(tc.p); got != tc.want {
-				t.Errorf("NudgeDetail = %q, want %q", got, tc.want)
-			}
-		})
-	}
-}
-
-func TestParseHookPayloadToolFields(t *testing.T) {
-	p, ok := ParseHookPayload(strings.NewReader(
-		`{"hook_event_name":"PermissionRequest","session_id":"s1","tool_name":"Bash","tool_input":{"command":"npm test"},"permission_rule":"Bash(npm *)"}`))
-	if !ok || p.ToolName != "Bash" || p.ToolInput.Command != "npm test" || p.PermissionRule != "Bash(npm *)" {
-		t.Fatalf("payload = %+v ok=%v", p, ok)
-	}
-}
-
-// agent_id and agent_type are Claude Code's documented common input
-// fields, sent on every hook that fires inside a subagent and on none
-// that fires on the main thread — so parsing them is how coop knows a
-// permission dialog belongs to a sidechain rather than the session's
-// main thread.
-func TestParseHookPayloadSubagentFields(t *testing.T) {
-	p, ok := ParseHookPayload(strings.NewReader(
-		`{"hook_event_name":"PermissionRequest","session_id":"s1","agent_id":"ag_1","agent_type":"general-purpose"}`))
-	if !ok || p.AgentID != "ag_1" || p.AgentType != "general-purpose" {
-		t.Fatalf("payload = %+v ok=%v", p, ok)
-	}
-}
-
-func TestHookAgent(t *testing.T) {
-	for _, tc := range []struct {
-		name string
-		p    HookPayload
-		want string
-	}{
-		{"main thread", HookPayload{Event: "PermissionRequest"}, ""},
-		{"named subagent", HookPayload{Event: "PermissionRequest",
-			AgentID: "ag_1", AgentType: "Explore"}, "Explore"},
-		// The id alone still proves the origin. Reading that as the main
-		// thread is the one wrong answer: it would hand the judge the
-		// parent's last message as this dialog's explanation.
-		{"id but no type", HookPayload{Event: "PermissionRequest", AgentID: "ag_1"}, "subagent"},
-		{"blank type", HookPayload{Event: "PermissionRequest", AgentType: "  "}, ""},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			if got := HookAgent(tc.p); got != tc.want {
-				t.Errorf("HookAgent = %q, want %q", got, tc.want)
-			}
-		})
-	}
-}
-
-// toolInput builds a HookPayload.ToolInput value in tests — the field
-// is an anonymous struct, so callers can't just write a composite
-// literal against the type by name.
-func toolInput(cmd string) struct {
-	Command string `json:"command"`
-} {
-	return struct {
-		Command string `json:"command"`
-	}{Command: cmd}
-}
-
 func TestParseHookPayload(t *testing.T) {
 	p, ok := ParseHookPayload(strings.NewReader(
 		`{"hook_event_name":"Notification","session_id":"s1","cwd":"/home/user/alpha","notification_type":"idle_prompt"}`))
@@ -223,35 +138,6 @@ func TestApplyHookSessionEndClears(t *testing.T) {
 	}
 	if len(f.paneOpts) != 0 {
 		t.Errorf("options left after SessionEnd: %v", f.paneOpts)
-	}
-}
-
-func TestApplyHookClearsEpisodeMarkers(t *testing.T) {
-	f := &fakeTmux{}
-	seed := func() {
-		f.SetPaneOption("%1", ArbiterNoteMarker, "check the diff")
-		f.SetPaneOption("%1", ArbiterSuggestMarker, "2")
-	}
-	must := func(err error) {
-		t.Helper()
-		if err != nil {
-			t.Fatal(err)
-		}
-	}
-	// waiting -> busy retires the episode
-	must(ApplyHook(f, "%1", HookPayload{Event: "PermissionRequest"}, time.Unix(1, 0)))
-	seed()
-	must(ApplyHook(f, "%1", HookPayload{Event: "PostToolUse"}, time.Unix(2, 0)))
-	for _, m := range []string{ArbiterNoteMarker, ArbiterSuggestMarker} {
-		if _, ok := f.paneOpts["%1/"+m]; ok {
-			t.Errorf("%s survived waiting→busy", m)
-		}
-	}
-	// busy -> busy (no transition) leaves a fresh episode's markers alone
-	seed()
-	must(ApplyHook(f, "%1", HookPayload{Event: "PostToolUse"}, time.Unix(3, 0)))
-	if _, ok := f.paneOpts["%1/"+ArbiterNoteMarker]; !ok {
-		t.Error("busy→busy cleared markers without a transition")
 	}
 }
 

@@ -18,7 +18,6 @@ import (
 
 type fakeTmux struct {
 	panes    []hub.Pane
-	screen   string
 	cmd      string
 	err      error
 	sent     [][]string
@@ -37,7 +36,6 @@ type fakeTmux struct {
 
 	windowOpts map[string]string // "session/name" -> value
 	serverOpts map[string]string // name -> value
-	globals    map[string]string // name -> value
 	titles     [][2]string       // {pane, title} per SetPaneTitle call
 
 	paneW, paneH int      // what PaneSize returns
@@ -50,7 +48,6 @@ type fakeTmux struct {
 	paneResizes []string // "pane width" per ResizePane call
 }
 
-func (f *fakeTmux) CapturePane(pane string) (string, error) { return f.screen, f.err }
 func (f *fakeTmux) SendKeys(pane string, keys ...string) error {
 	if f.err != nil {
 		return f.err
@@ -176,32 +173,6 @@ func (f *fakeTmux) SetServerOption(name, value string) error {
 	}
 	f.serverOpts[name] = value
 	return nil
-}
-
-func (f *fakeTmux) SetGlobalOption(name, value string) error {
-	if f.err != nil {
-		return f.err
-	}
-	if f.globals == nil {
-		f.globals = map[string]string{}
-	}
-	f.globals[name] = value
-	return nil
-}
-
-func (f *fakeTmux) UnsetGlobalOption(name string) error {
-	if f.err != nil {
-		return f.err
-	}
-	delete(f.globals, name)
-	return nil
-}
-
-func (f *fakeTmux) GlobalOption(name string) (string, error) {
-	if f.err != nil {
-		return "", f.err
-	}
-	return f.globals[name], nil
 }
 
 func (f *fakeTmux) SetPaneTitle(pane, title string) error {
@@ -2529,136 +2500,30 @@ func TestPollPrimaryClientClearsDone(t *testing.T) {
 	}
 }
 
-func TestArbiterKeyCycle(t *testing.T) {
-	f := &fakeTmux{}
-	m := New(f, []string{"claude"}, "roost", "cc", "", "claude", nil, nil, nil, 0)
-	for _, tc := range []struct{ from, want string }{
-		{hub.ArbiterModeOff, hub.ArbiterModeRecommend},
-		{hub.ArbiterModeRecommend, hub.ArbiterModeOff},
-	} {
-		m.arbiterMode = tc.from
-		next, cmd := m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("a")})
-		m = next.(Model)
-		if m.arbiterMode != tc.want {
-			t.Errorf("from %s: mode = %s, want %s", tc.from, m.arbiterMode, tc.want)
-		}
-		if cmd == nil {
-			t.Fatalf("from %s: want a command writing the option", tc.from)
-		}
-		// Run it: the optimistic model field is not the state anything
-		// else reads. Every hub and every judge process on the socket
-		// takes the mode from this one global option, so a write that
-		// went to a session — or wrote the wrong value — would leave the
-		// judges off while the footer says otherwise.
-		cmd()
-		got, ok := f.globals[hub.ArbiterModeMarker]
-		if tc.want == hub.ArbiterModeOff {
-			if ok {
-				t.Errorf("from %s: off should unset the option, got %q", tc.from, got)
-			}
-		} else if got != tc.want {
-			t.Errorf("from %s: global option = %q, want %q", tc.from, got, tc.want)
-		}
-		if len(f.sessionOpts) != 0 {
-			t.Errorf("from %s: mode wrote a session option: %v", tc.from, f.sessionOpts)
-		}
-		if m.confirmKill != "" {
-			t.Errorf("from %s: turning the arbiter off is an option write, not a kill", tc.from)
-		}
-	}
-}
-
-// The mode the poll reads off the socket has to reach the model, or the
-// footer permanently reads "a arbiter off" while judges are running —
-// and the first a keypress cycles from the wrong place.
-func TestPollCarriesArbiterModeIntoModel(t *testing.T) {
-	f := &fakeTmux{panes: testPanes(),
-		globals: map[string]string{hub.ArbiterModeMarker: hub.ArbiterModeRecommend}}
-	m := pollOnce(t, f)
-	if m.arbiterMode != hub.ArbiterModeRecommend {
-		t.Errorf("arbiterMode = %q, want %q", m.arbiterMode, hub.ArbiterModeRecommend)
-	}
-	if got := m.arbiterHint(); got != "a arbiter recommend" {
-		t.Errorf("hint = %q", got)
-	}
-}
-
-func TestArbiterHintShowsMode(t *testing.T) {
-	m := New(&fakeTmux{}, []string{"claude"}, "roost", "cc", "", "claude", nil, nil, nil, 0)
-	m.arbiterMode = hub.ArbiterModeRecommend
-	if got := m.arbiterHint(); got != "a arbiter recommend" {
-		t.Errorf("got %q", got)
-	}
-	m.arbiterMode = hub.ArbiterModeOff
-	if got := m.arbiterHint(); got != "a arbiter off" {
-		t.Errorf("got %q", got)
-	}
-}
-
-func TestArbiterFooterDetail(t *testing.T) {
-	m := New(&fakeTmux{}, nil, "roost", "cc", "", "claude", nil, nil, nil, 0)
-	m.panes = []hub.Pane{{Session: "alpha", ID: "%1",
-		Status: hub.StatusNeedsInput, ArbiterNote: "asking to run tests — suggest 1"}}
-	m.selectedID = "%1"
-	if foot := m.viewFooter(); !strings.Contains(foot, "asking to run tests") {
-		t.Errorf("footer = %q, want the note", foot)
-	}
-	// With the note retired there is nothing else to show: the arbiter
-	// cannot answer, so the row has no second arbiter line to fall back to.
-	m.panes[0].ArbiterNote = ""
-	if foot := m.viewFooter(); strings.Contains(foot, "arbiter:") {
-		t.Errorf("footer = %q, want no arbiter line", foot)
-	}
-}
-
-// space applies the arbiter's suggestion through the same gated send the
-// digit keys use, and advertises itself only on a row that has one.
-func TestSpaceAppliesArbiterSuggestion(t *testing.T) {
+// a and space are unbound: neither sends a key, changes the model's
+// message, nor is offered in either form of the footer.
+func TestRetiredKeysDoNothing(t *testing.T) {
 	f := &fakeTmux{cmd: "claude"}
 	m := New(f, []string{"claude"}, "roost", "cc", "", "claude", nil, nil, nil, 0)
-	m.panes = []hub.Pane{{Session: "alpha", ID: "%1", Status: hub.StatusNeedsInput,
-		ArbiterNote: "asking to run tests", ArbiterSuggest: "2"}}
+	m.panes = []hub.Pane{{Session: "alpha", ID: "%1", Status: hub.StatusNeedsInput}}
 	m.selectedID = "%1"
-	if foot := m.viewFooter(); !strings.Contains(foot, "space apply 2") {
-		t.Errorf("footer = %q, want the apply chip", foot)
+	for _, k := range []tea.KeyMsg{keyRunes("a"), {Type: tea.KeySpace}} {
+		next, cmd := m.Update(k)
+		if got := next.(Model).actionErr; cmd != nil || got != "" {
+			t.Errorf("%q: cmd = %v, actionErr = %q, want neither", k, cmd != nil, got)
+		}
 	}
-	mm, cmd := m.Update(tea.KeyMsg{Type: tea.KeySpace})
-	m = mm.(Model)
-	if cmd == nil {
-		t.Fatal("space returned no command")
+	if len(f.sent) != 0 {
+		t.Errorf("sent %v, want nothing", f.sent)
 	}
-	if msg, ok := cmd().(sentMsg); !ok || msg.err != nil {
-		t.Fatalf("space sent %+v", msg)
-	}
-	if len(f.sent) != 1 || len(f.sent[0]) != 1 || f.sent[0][0] != "2" {
-		t.Errorf("sent %v, want the suggested digit alone", f.sent)
-	}
-
-	// No suggestion on the row: no chip, no send, and the footer says why.
-	m.panes[0].ArbiterSuggest = ""
-	if foot := m.viewFooter(); strings.Contains(foot, "space apply") {
-		t.Errorf("footer = %q, want no apply chip", foot)
-	}
-	mm, cmd = m.Update(tea.KeyMsg{Type: tea.KeySpace})
-	m = mm.(Model)
-	if cmd != nil {
-		t.Fatal("space with no suggestion returned a command")
-	}
-	if !strings.Contains(m.actionErr, "no arbiter suggestion") {
-		t.Errorf("actionErr = %q", m.actionErr)
-	}
-}
-
-// The ! mark beside the status glyph is the arbiter's escalation note —
-// its only remaining visible trace on an ordinary row now that there is
-// no arbiter row of its own.
-func TestArbiterRowMark(t *testing.T) {
-	m := New(&fakeTmux{}, nil, "roost", "cc", "", "claude", nil, nil, nil, 0)
-	m.panes = []hub.Pane{{Session: "alpha", ID: "%1",
-		Status: hub.StatusNeedsInput, ArbiterNote: "note"}}
-	m.selectedID = "%1"
-	if nav := m.viewNav(); !strings.Contains(nav, "◆!") {
-		t.Errorf("nav = %q, want the ! mark beside the status glyph", nav)
+	for _, help := range []bool{false, true} {
+		m.showHelp = help
+		foot := m.viewFooter()
+		for _, gone := range []string{"arbiter", "space"} {
+			if strings.Contains(foot, gone) {
+				t.Errorf("help=%v: footer = %q, want no %q hint", help, foot, gone)
+			}
+		}
 	}
 }
 
@@ -2707,33 +2572,34 @@ func TestWrapMsg(t *testing.T) {
 	}
 }
 
-// longNote is a note that needs more than the box's line cap at nav width.
-const longNote = "Approval to run a python3 script regenerating the golden " +
+// longMsg needs more than the box's line cap at nav width.
+const longMsg = "Approval to run a python3 script regenerating the golden " +
 	"fixtures under testdata/, which rewrites every recorded capture in " +
 	"place and cannot be undone without a checkout — recommend declining " +
 	"until the working tree is clean and the fixtures are backed up."
 
-func msgBoxModel(t *testing.T, note string) Model {
+// msgBoxModel shows text as the poll error: the one message a keypress
+// does not clear, and so the one that can be scrolled.
+func msgBoxModel(t *testing.T, text string) Model {
 	t.Helper()
 	m := New(&fakeTmux{}, nil, "roost", "cc", "", "claude", nil, nil, nil, 0)
 	m.width, m.height = navWidth, 40
-	m.panes = []hub.Pane{{Session: "alpha", ID: "%1",
-		Status: hub.StatusNeedsInput, ArbiterNote: note}}
+	m.panes = []hub.Pane{{Session: "alpha", ID: "%1", Status: hub.StatusNeedsInput}}
 	m.selectedID = "%1"
+	m.errMsg = text
 	return m.syncMsg()
 }
 
 func TestMsgBoxWrapsInsteadOfClipping(t *testing.T) {
-	m := msgBoxModel(t, longNote)
+	m := msgBoxModel(t, longMsg)
 	box, overflow := m.viewMsgBox(m.width - 4)
 	lines := strings.Split(box, "\n")
 	if len(lines) != msgBoxLines {
 		t.Fatalf("box has %d lines, want %d", len(lines), msgBoxLines)
 	}
 	if !overflow {
-		t.Error("overflow = false, want true for a note past the cap")
+		t.Error("overflow = false, want true for a message past the cap")
 	}
-	// The clipped footer stopped at "python3 script re"; the box wraps on.
 	if !strings.Contains(box, "regenerating") {
 		t.Errorf("box = %q, want text past the old truncation point", box)
 	}
@@ -2745,7 +2611,7 @@ func TestMsgBoxWrapsInsteadOfClipping(t *testing.T) {
 }
 
 func TestMsgBoxScrolls(t *testing.T) {
-	m := msgBoxModel(t, longNote)
+	m := msgBoxModel(t, longMsg)
 	first, _ := m.viewMsgBox(m.width - 4)
 
 	mm, _ := m.Update(tea.KeyMsg{Type: tea.KeyPgDown})
@@ -2766,9 +2632,9 @@ func TestMsgBoxScrolls(t *testing.T) {
 	if m.msgScroll != want {
 		t.Errorf("msgScroll = %d after many pgdowns, want %d", m.msgScroll, want)
 	}
-	// The bottom of the box is the end of the note — nothing is unreachable.
+	// The bottom of the box is the end of the message — nothing is unreachable.
 	if box, _ := m.viewMsgBox(m.width - 4); !strings.Contains(box, "backed up.") {
-		t.Errorf("box = %q, want the end of the note at max scroll", box)
+		t.Errorf("box = %q, want the end of the message at max scroll", box)
 	}
 
 	// One pgup from the bottom must move immediately — it would not if
@@ -2788,32 +2654,30 @@ func TestMsgBoxScrolls(t *testing.T) {
 }
 
 func TestMsgBoxScrollResetsWhenMessageChanges(t *testing.T) {
-	m := msgBoxModel(t, longNote)
-	m.panes = append(m.panes, hub.Pane{Session: "beta", ID: "%2",
-		Status: hub.StatusNeedsInput, ArbiterNote: "a different note"})
+	m := msgBoxModel(t, longMsg)
 	mm, _ := m.Update(tea.KeyMsg{Type: tea.KeyPgDown})
 	m = mm.(Model)
 	if m.msgScroll == 0 {
-		t.Fatal("msgScroll = 0, want a scrolled box before changing selection")
+		t.Fatal("msgScroll = 0, want a scrolled box before the message changes")
 	}
-	mm, _ = m.Update(tea.KeyMsg{Type: tea.KeyDown})
+	mm, _ = m.Update(pollMsg{err: errors.New("no server running")})
 	m = mm.(Model)
 	if m.msgScroll != 0 {
-		t.Errorf("msgScroll = %d after selecting another row, want 0", m.msgScroll)
+		t.Errorf("msgScroll = %d after a new message, want 0", m.msgScroll)
 	}
-	if !strings.Contains(m.msg, "a different note") {
-		t.Errorf("msg = %q, want the newly selected row's note", m.msg)
+	if !strings.Contains(m.msg, "no server running") {
+		t.Errorf("msg = %q, want the new message", m.msg)
 	}
 }
 
 func TestMsgBoxScrollHintOnlyWhenOverflowing(t *testing.T) {
-	m := msgBoxModel(t, longNote)
+	m := msgBoxModel(t, longMsg)
 	if foot := m.viewFooter(); !strings.Contains(foot, "pgup/pgdn scroll") {
 		t.Errorf("footer = %q, want the scroll hint while overflowing", foot)
 	}
-	short := msgBoxModel(t, "suggest 1")
+	short := msgBoxModel(t, "no server")
 	if foot := short.viewFooter(); strings.Contains(foot, "pgup/pgdn scroll") {
-		t.Errorf("footer = %q, want no scroll hint for a note that fits", foot)
+		t.Errorf("footer = %q, want no scroll hint for a message that fits", foot)
 	}
 }
 
@@ -2832,7 +2696,7 @@ func TestFooterKeepsHintsDuringError(t *testing.T) {
 
 // A confirm is a question, not a message: it still owns the whole footer.
 func TestConfirmReplacesMsgBox(t *testing.T) {
-	m := msgBoxModel(t, longNote)
+	m := msgBoxModel(t, longMsg)
 	m.confirmKill = "alpha"
 	foot := m.viewFooter()
 	if !strings.Contains(foot, "kill alpha?") {

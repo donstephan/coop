@@ -4,16 +4,9 @@ import "testing"
 
 // fakeTmux is the shared test double for the Tmux interface.
 type fakeTmux struct {
-	screen string
-	// screens are served one per CapturePane call, in order, before
-	// falling back to screen — for the tests that need the pane to
-	// repaint between captures.
-	screens        []string
-	captures       int
 	cmd            string
 	panes          []Pane
 	err            error
-	sendErr        error // SendKeys-only failure, for tests that need the other calls to succeed
 	sent           [][]string
 	selected       []string
 	splitID        string
@@ -25,26 +18,14 @@ type fakeTmux struct {
 	sessionOpts    map[string]string // "session/name" -> value
 	windowOpts     map[string]string // "session/name" -> value
 	serverOpts     map[string]string // name -> value
-	globals        map[string]string // name -> value
 	titles         [][2]string       // {pane, title} per SetPaneTitle call
 	marked         string            // what FindMarkedPane returns
 	created        [][3]string       // {name, dir, cmd}
 }
 
-func (f *fakeTmux) CapturePane(pane string) (string, error) {
-	i := f.captures
-	f.captures++
-	if i < len(f.screens) {
-		return f.screens[i], f.err
-	}
-	return f.screen, f.err
-}
 func (f *fakeTmux) SendKeys(pane string, keys ...string) error {
 	if f.err != nil {
 		return f.err
-	}
-	if f.sendErr != nil {
-		return f.sendErr
 	}
 	f.sent = append(f.sent, keys)
 	return nil
@@ -157,32 +138,6 @@ func (f *fakeTmux) SetServerOption(name, value string) error {
 	}
 	f.serverOpts[name] = value
 	return nil
-}
-
-func (f *fakeTmux) SetGlobalOption(name, value string) error {
-	if f.err != nil {
-		return f.err
-	}
-	if f.globals == nil {
-		f.globals = map[string]string{}
-	}
-	f.globals[name] = value
-	return nil
-}
-
-func (f *fakeTmux) UnsetGlobalOption(name string) error {
-	if f.err != nil {
-		return f.err
-	}
-	delete(f.globals, name)
-	return nil
-}
-
-func (f *fakeTmux) GlobalOption(name string) (string, error) {
-	if f.err != nil {
-		return "", f.err
-	}
-	return f.globals[name], nil
 }
 
 func (f *fakeTmux) SetPaneTitle(pane, title string) error {

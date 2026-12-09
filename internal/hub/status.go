@@ -1,7 +1,6 @@
 package hub
 
 import (
-	"regexp"
 	"sort"
 	"strings"
 	"unicode/utf8"
@@ -73,47 +72,6 @@ func StatusFor(p Pane) Status {
 	return StatusIdle
 }
 
-// dialogOption matches a Claude Code dialog's selected option row
-// ("❯ 1. Yes"). The bare input caret ("❯ ") has no number, and plain
-// numbered lists in conversation text have no caret, so this only fires
-// on an actual open dialog.
-var dialogOption = regexp.MustCompile(`(?m)^\s*❯\s*\d+\.\s`)
-
-// screenTail is how many trailing non-empty lines of a capture count as
-// "the bottom of the screen" — dialogs render there; anything higher is
-// scrollback history.
-const screenTail = 15
-
-// ansiRe strips CSI sequences (colors, cursor) and OSC sequences
-// (titles): capture-pane -e output is full of them, and the dialog
-// markers must be matched on plain text.
-var ansiRe = regexp.MustCompile(`\x1b\[[0-9;?]*[ -/]*[@-~]|\x1b\][^\x07\x1b]*(\x07|\x1b\\)?`)
-
-// NeedsInputScreen reports whether a pane's visible tail shows an open
-// Claude Code dialog (permission prompt, question menu, trust prompt).
-// It is the judge log's second opinion on a capture: a verdict that
-// escalates with "cannot see the dialog" reads identically to a capture
-// that genuinely showed none, and neither the pane title nor tmux's bell
-// flag can tell those apart (an attached session never latches the bell,
-// and the title says nothing about an open dialog). Logging what this
-// saw of the same screen the model was handed is what makes the pair
-// distinguishable after the fact.
-func NeedsInputScreen(screen string) bool {
-	screen = ansiRe.ReplaceAllString(screen, "")
-	screen = strings.ReplaceAll(screen, " ", " ") // Claude pads the caret with NBSP
-	var lines []string
-	for _, l := range strings.Split(screen, "\n") {
-		if strings.TrimSpace(l) != "" {
-			lines = append(lines, l)
-		}
-	}
-	if len(lines) > screenTail {
-		lines = lines[len(lines)-screenTail:]
-	}
-	tail := strings.Join(lines, "\n")
-	return dialogOption.MatchString(tail) || strings.Contains(tail, "Enter to select")
-}
-
 // DeriveStatuses fills each pane's Status — derived fresh every poll,
 // never stored.
 func DeriveStatuses(panes []Pane) {
@@ -130,11 +88,4 @@ func SortPanes(panes []Pane) {
 	sort.SliceStable(panes, func(i, j int) bool {
 		return panes[i].Repo() < panes[j].Repo()
 	})
-}
-
-// StripANSI removes CSI and OSC escape sequences — capture-pane -e
-// output, for consumers that need plain text (coop peek, the screen a
-// judging episode is handed).
-func StripANSI(s string) string {
-	return ansiRe.ReplaceAllString(s, "")
 }

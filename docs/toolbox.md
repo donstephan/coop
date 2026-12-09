@@ -187,8 +187,8 @@ run on the host regardless.
 `podman` and `coop`. These are what coop itself runs by bare name from inside a
 monitored session, so a shim for one doesn't fail loudly, it quietly reroutes
 coop's own plumbing — the container's `tmux` talking to the host's tmux server
-across a protocol it doesn't speak (which would take the status column and the
-arbiter down to title-only with nothing logged anywhere), or a shimmed engine
+across a protocol it doesn't speak (which would take the status column
+down to title-only with nothing logged anywhere), or a shimmed engine
 calling `coop tools exec`, which resolves the engine through the same `PATH` and
 finds the shim again, until the process limit. Installing them in the image is
 fine and sometimes useful; putting them on the session's `PATH` is not. coop

@@ -15,7 +15,7 @@ var hookEvents = []string{
 }
 
 // DefaultHookSettingsPath is $XDG_STATE_HOME/coop/hooks-settings.json,
-// falling back to ~/.local/state (same convention as DefaultAuditPath).
+// falling back to ~/.local/state.
 // "" disables injection — a machine with no resolvable home.
 func DefaultHookSettingsPath() string {
 	if d := os.Getenv("XDG_STATE_HOME"); d != "" {
@@ -39,8 +39,8 @@ func WriteHookSettings(path, exe string) error {
 // WriteSessionSettings writes the settings file injected into launched
 // sessions: coop hook on every event, plus a Bash(<tool> *) rule for each
 // name in allow. It overwrites unconditionally, because the file is coop
-// infrastructure regenerated from the running binary — deliberately
-// unlike ArbiterHome's seed-once, user-owned arbiter.md.
+// infrastructure regenerated from the running binary, never a file the
+// user is meant to edit.
 //
 // The grants live here, in a file coop owns and injects, rather than in
 // the repo's committed .claude/settings.json. That is the whole reason

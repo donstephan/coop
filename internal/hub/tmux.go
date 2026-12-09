@@ -17,7 +17,6 @@ import (
 // Tmux is the subset of the tmux CLI the hub needs. Faked in unit tests;
 // ExecTmux is the real thing.
 type Tmux interface {
-	CapturePane(pane string) (string, error)
 	SendKeys(pane string, keys ...string) error
 	PaneCommand(pane string) (string, error)
 	ListSessions() ([]Pane, error)
@@ -38,9 +37,6 @@ type Tmux interface {
 	SetSessionOption(session, name, value string) error
 	SetWindowOption(session, name, value string) error
 	SetServerOption(name, value string) error
-	SetGlobalOption(name, value string) error
-	UnsetGlobalOption(name string) error
-	GlobalOption(name string) (string, error)
 	SetPaneTitle(pane, title string) error
 	FindMarkedPane(session, option string) (string, error)
 }
@@ -75,12 +71,6 @@ type Pane struct {
 	Card         string    // @coop_card — slug of the card this session was launched on; "" when unset or not a valid slug
 	Finished     bool      // @coop_finished — a skill ran to its end here and nothing is left to do
 	Step         string    // @coop_step — brainstorm, plan or sdd, the step the session was launched for; "" when unset or not one of those
-
-	// Arbiter episode state. The mode is not here: it is a global option
-	// read once per poll with an explicit `show -gv` (see ArbiterMode),
-	// not per pane.
-	ArbiterNote    string // @coop_arbiter_note — "" when none
-	ArbiterSuggest string // @coop_arbiter_suggest — digit the note suggests, "" when none
 }
 
 // Repo is the pane's repo group: the session start directory's basename.
@@ -109,15 +99,14 @@ func (t *ExecTmux) run(args ...string) (string, error) {
 	return string(out), nil
 }
 
-func (t *ExecTmux) CapturePane(pane string) (string, error) {
-	// -p print, -e keep ANSI escapes, -J join wrapped lines
-	return t.run("capture-pane", "-p", "-e", "-J", "-t", pane)
-}
-
 func (t *ExecTmux) SendKeys(pane string, keys ...string) error {
 	_, err := t.run(append([]string{"send-keys", "-t", pane}, keys...)...)
 	return err
 }
+
+// DefaultAllowedCmds is the built-in pane_current_command allowlist: the
+// hub flag's default, gating every key the TUI sends to a session.
+const DefaultAllowedCmds = "claude,node"
 
 func (t *ExecTmux) PaneCommand(pane string) (string, error) {
 	out, err := t.run("display-message", "-p", "-t", pane, "#{pane_current_command}")
@@ -133,20 +122,6 @@ const (
 	WorkingMarker   = "@coop_working"
 	DoneSinceMarker = "@coop_done_since"
 	NotifiedMarker  = "@coop_notified"
-
-	// Arbiter state. ArbiterModeMarker is a global option — every hub and
-	// every judge process on the socket sees the same value; the rest
-	// live on the tracked panes, same lifetime rules as the done/notify
-	// markers above. Every one of them is writable by any process that
-	// can reach this socket, monitored sessions included (see the
-	// arbiter section of CLAUDE.md): they are shared display and episode
-	// state, never a security boundary.
-	ArbiterModeMarker = "@coop_arbiter_mode" // global: "recommend", unset = off
-	ArbiterNoteMarker = "@coop_arbiter_note" // escalation note shown on the row
-	// ArbiterSuggestMarker is the digit an escalating verdict named, kept
-	// apart from the note text so the space key applies a field rather
-	// than a number parsed out of prose.
-	ArbiterSuggestMarker = "@coop_arbiter_suggest"
 
 	// Hook-published Claude state (see hook.go): the injected coop
 	// hooks write these onto their own pane; the poll reads them back
@@ -183,11 +158,11 @@ func ValidStep(s string) bool {
 
 // \x1f (unit separator) can't appear in titles or session names; \t can.
 // The trailing user options render as "" when unset.
-const paneFormat = "#{session_name}\x1f#{pane_id}\x1f#{pane_pid}\x1f#{pane_title}\x1f#{window_bell_flag}\x1f#{pane_current_command}\x1f#{session_created}\x1f#{session_path}\x1f#{" + HubMarker + "}\x1f#{" + WorkingMarker + "}\x1f#{" + DoneSinceMarker + "}\x1f#{" + NotifiedMarker + "}\x1f#{" + ArbiterNoteMarker + "}\x1f#{" + ArbiterSuggestMarker + "}\x1f#{" + ClaudeStatusMarker + "}\x1f#{" + ClaudeSinceMarker + "}\x1f#{" + ClaudeSessionMarker + "}\x1f#{" + ClaudeCWDMarker + "}\x1f#{" + CardMarker + "}\x1f#{" + FinishedMarker + "}\x1f#{" + StepMarker + "}"
+const paneFormat = "#{session_name}\x1f#{pane_id}\x1f#{pane_pid}\x1f#{pane_title}\x1f#{window_bell_flag}\x1f#{pane_current_command}\x1f#{session_created}\x1f#{session_path}\x1f#{" + HubMarker + "}\x1f#{" + WorkingMarker + "}\x1f#{" + DoneSinceMarker + "}\x1f#{" + NotifiedMarker + "}\x1f#{" + ClaudeStatusMarker + "}\x1f#{" + ClaudeSinceMarker + "}\x1f#{" + ClaudeSessionMarker + "}\x1f#{" + ClaudeCWDMarker + "}\x1f#{" + CardMarker + "}\x1f#{" + FinishedMarker + "}\x1f#{" + StepMarker + "}"
 
 // paneFields is paneFormat's field count. parsePanes drops any line that
 // does not have exactly this many, so the two must move together.
-const paneFields = 21
+const paneFields = 19
 
 // escapedSep is what tmux ≤ 3.4 prints instead of the \x1f separator:
 // those versions run -F output through vis(3), so every non-printable
@@ -230,18 +205,17 @@ func parsePanes(out string) []Pane {
 			Bell: f[4] == "1", Cmd: f[5], Created: unixTime(f[6]), Path: f[7],
 			Hub: f[8] == "1", WorkingMark: f[9] == "1", DoneSince: unixTime(f[10]),
 			NotifiedMark: f[11] == "1",
-			ArbiterNote:  f[12], ArbiterSuggest: f[13],
-			Finished: f[19] == "1",
+			Finished:     f[17] == "1",
 		}
-		if ValidStep(f[20]) {
-			p.Step = f[20]
+		if ValidStep(f[18]) {
+			p.Step = f[18]
 		}
-		if work.ValidSlug(f[18]) {
-			p.Card = f[18]
+		if work.ValidSlug(f[16]) {
+			p.Card = f[16]
 		}
-		if f[14] != "" {
-			p.Claude = &ClaudeState{Status: f[14], StatusSince: unixTime(f[15]),
-				SessionID: f[16], CWD: f[17]}
+		if f[12] != "" {
+			p.Claude = &ClaudeState{Status: f[12], StatusSince: unixTime(f[13]),
+				SessionID: f[14], CWD: f[15]}
 		}
 		panes = append(panes, p)
 	}
@@ -450,27 +424,6 @@ func (t *ExecTmux) SetWindowOption(session, name, value string) error {
 func (t *ExecTmux) SetServerOption(name, value string) error {
 	_, err := t.run("set-option", "-s", name, value)
 	return err
-}
-
-// SetGlobalOption sets a global (server-wide default) user option. Every
-// session inherits it, so this is where socket-wide state lives — the
-// arbiter's mode is shared by every hub on the socket, and by the
-// judge processes coop hook spawns outside any hub.
-func (t *ExecTmux) SetGlobalOption(name, value string) error {
-	_, err := t.run("set-option", "-g", name, value)
-	return err
-}
-
-func (t *ExecTmux) UnsetGlobalOption(name string) error {
-	_, err := t.run("set-option", "-gu", name)
-	return err
-}
-
-// GlobalOption reads one global user option; -q makes an unset option an
-// empty string rather than an error, same as PaneOption.
-func (t *ExecTmux) GlobalOption(name string) (string, error) {
-	out, err := t.run("show-options", "-gqv", name)
-	return strings.TrimSpace(out), err
 }
 
 // SetPaneTitle sets the pane's title (what #{pane_title} shows in its

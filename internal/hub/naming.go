@@ -42,3 +42,10 @@ func PromptCommand(claudeCmd, prompt string) string {
 func ForkCommand(claudeCmd, sessionID string) string {
 	return claudeCmd + " --resume " + shellQuote(sessionID) + " --fork-session"
 }
+
+// shellQuote single-quotes s for the shell tmux new-session hands the
+// command to, embedded quotes handled by closing the quote, emitting
+// an escaped quote, and reopening.
+func shellQuote(s string) string {
+	return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'"
+}

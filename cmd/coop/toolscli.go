@@ -20,7 +20,7 @@ import (
 	"coop/internal/work"
 )
 
-// isToolsCmd matches "coop tools …". Like hook, peek and judge, it is
+// isToolsCmd matches "coop tools …". Like hook, it is
 // dispatched before flag parsing: a shim calls it once per command, and
 // it must not pay for a TUI it will never draw.
 func isToolsCmd(args []string) bool {
@@ -397,7 +397,7 @@ func newToolboxCmd(home, cfgPath string, detach bool) (func(dir, cmd string) str
 			// the image build, so the build runs in a setsid'd child of
 			// its own. Best-effort, as the goroutine is: a failed spawn
 			// leaves the shim directory empty.
-			_ = prepareSpawn([]string{exe, "tools", "prepare", dir}, hub.JudgeEnv(os.Environ()))
+			_ = prepareSpawn([]string{exe, "tools", "prepare", dir}, detachedEnv(os.Environ()))
 		} else {
 			go prepareRepo(e, dir, exe)
 		}
@@ -407,7 +407,7 @@ func newToolboxCmd(home, cfgPath string, detach bool) (func(dir, cmd string) str
 
 // prepareSpawn starts the detached `coop tools prepare`; indirected so
 // tests record the argv instead of forking.
-var prepareSpawn = startJudge
+var prepareSpawn = startDetached
 
 // prepareRepo builds the repo's image and writes its shims. Best-effort:
 // a failure leaves the shim directory empty and the session on host
@@ -487,7 +487,7 @@ func sessionGrants(home, repo string) []string {
 
 // appendBuildLog records a failed prepare. The TUI has no room for a
 // build error and the goroutine has no terminal, so this file is the
-// only channel it has — the same reasoning as judge.log.
+// only channel it has.
 func appendBuildLog(repo string, cause error) {
 	root := toolbox.StateRoot()
 	if root == "" {

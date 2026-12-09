@@ -26,15 +26,12 @@ screen where:
 - you can answer a numbered dialog (`❯ 1. Yes`) without leaving the
   dashboard — just press the digit
 
-Two things run alongside that: the **[arbiter](#arbiter)**, which reads
-a session's dialog and leaves you a one-line "here's what this is
-asking, and here's the answer I'd give", and the
-**[toolbox](#toolbox)**, which gives each repo its command-line tooling
-out of a container so sessions stop reaching for — and installing
-things on — your host. And the **[work store](#work-store)** keeps the
-units of work themselves — ideas, specs, plans, follow-ups — in the
-repo, with the skills that move them along shipped in every session coop
-launches.
+Two things run alongside that: the **[toolbox](#toolbox)**, which gives
+each repo its command-line tooling out of a container so sessions stop
+reaching for — and installing things on — your host, and the
+**[work store](#work-store)**, which keeps the units of work themselves —
+ideas, specs, plans, follow-ups — in the repo, with the skills that move
+them along shipped in every session coop launches.
 
 ## Quick start
 
@@ -76,124 +73,21 @@ starts. You can also fill the list in by hand:
 | `Enter` | focus the live view of the selected session |
 | `Shift+←/→` | switch between the session list and the live view |
 | `0-9` | pass the digit to the selected session (answers dialogs; otherwise lands in the input box) |
-| `Space` | apply the digit the arbiter suggested for the selected session |
 | `Backspace` | pass backspace to the selected session (erase a stray digit) |
 | `/` | start a slash command in the selected session (types `/` there, then focuses the live view) |
 | `n` | create a new session (repo picker; its last row adds a repo to the config) |
 | `d` | duplicate the selected session: a new session resuming its conversation as a fork (`claude --resume <id> --fork-session`), so the two continue independently. Needs the hook-published session id. |
 | `w` | work board: every repo's open cards; `enter` on one starts a session on its next step (see [docs/work.md](docs/work.md)) |
-| `a` | toggle the arbiter (off ↔ recommend) |
 | `s` | cycle the right-hand stat column: off → context → model |
 | `pgup`/`pgdn` | scroll the footer message box when a message overflows it |
 | `x` | kill the selected session (`y` confirms, `esc` cancels) |
 | `q` | quit (`y` quits, `k` kills all sessions & quits, `esc` cancels; `ctrl+c` quits immediately). `k` asks again if sessions are still working. |
 | `?` | toggle the full key list in the footer |
 
-Every key coop sends on your behalf — the digits, `Space`, backspace, and
+Every key coop sends on your behalf — the digits, backspace, and
 the `/` that starts a slash command — refuses unless the pane is running
 an allowed command (`-allowed-cmds`, default `claude,node`), so a dead
 claude's shell never receives stray keystrokes.
-
-## Arbiter
-
-Some needs-input dialogs are routine under a standing policy ("yes, run
-the tests") and the cost of them is not the keystroke, it's walking over
-to find out which ones they were. **Step zero, before turning this on:**
-tighten your per-repo Claude Code permission allowlists —
-deterministic settings should eat the truly routine prompts, and the
-arbiter is for the genuinely ambiguous residue that's left over, not a
-substitute for `settings.json`.
-
-Press `a` to toggle the arbiter **off ↔ recommend**. It isn't a session
-you can see: when a session stops for input, coop runs one short-lived
-headless `claude` in the background for that dialog alone, and turns what
-it decides into a line of text on that session's row.
-
-That is the whole of it — the arbiter annotates and never sends. It has
-no path to a session's keyboard at all, so the keystroke that answers a
-dialog is always yours; what the arbiter buys you is knowing which
-dialog is worth walking over to. Toggling it back off takes effect at
-once, with no confirm — there's no session to kill.
-
-Its judgment comes from `~/.config/coop/arbiter.md`, a freeform markdown
-policy file seeded on first use with a conservative template (suggest
-nothing unless clearly routine; never bless pushes, deletes, installs, or
-anything irreversible). Every dialog gets a fresh process that re-reads
-the file, so an edit takes effect on the next one — no restart. The model
-is `arbiter.model` in `config.json`, default `sonnet`: one bounded prompt
-and a one-line verdict per dialog, and since that line is the entire
-product it's worth a good model — set the key if you disagree.
-
-Turning the arbiter on doesn't reach backwards: sessions already sitting
-at a prompt when you press `a` stay untriaged until their next dialog.
-
-A judged session's row gets a marker, and the selected row's note is
-spelled out underneath the list — `arbiter: <note>` — until that session
-leaves needs-input.
-
-A note about a numbered dialog usually names the option the arbiter would
-have picked. When it does, the footer offers `space apply <digit>` and
-`Space` sends that digit — the loop is read the note, press one key. The
-send is yours: it goes out through the same allowed-command gate as the
-digit keys, and the suggestion is dropped as soon as the session stops
-needing input, so `Space` can't replay a stale answer.
-
-Every note is appended to
-`~/.local/state/coop/arbiter-audit.jsonl` — a durable record coop itself
-never reads. `~/.local/state/coop/judge.log` beside it is the diagnostic
-one: a line per episode saying which pane it was, whether the screen it
-captured actually showed a dialog, which subagent asked (if any) and what
-the verdict was, plus failures and anything the model returned that coop
-couldn't use. It records the shape of an episode, never the screen text,
-and it is never rotated.
-
-The arbiter has no hands and no CLI to reach for: it runs with an empty
-tool set (`--tools ""`) and `--strict-mcp-config`, so "it only reads a
-screen and writes a line" is enforced on the command line rather than
-left to a settings file, and there is no coop verb left for a model to
-name even if it could run one. What comes back is a small JSON verdict —
-a one-line reason and at most a single digit — and every field of it is
-re-validated before any of it lands, because a garbled verdict should be
-a row that says nothing rather than a row that says something wrong. The
-verdict names no pane, either: the note goes to the exact pane that was
-judged, so a split session's other pane never wears it.
-
-The rest is about keeping the judge out of the reach of the session it is
-judging — it is spawned from inside that very session, so anything that
-session can set is treated as untrusted and replaced. Its policy is
-`~/.config/coop/arbiter.md` and its working directory is an empty one coop
-owns, so the repo under judgement can't hand it a `CLAUDE.md`. It runs
-with a constructed environment — a `PATH` built from where coop itself is
-installed plus the system directories, a `HOME` from the password
-database, and nothing else through except locale, timezone and
-`TMUX_TMPDIR` (it has to find the same tmux server you're on). Its audit
-log always lands under `~/.local/state/coop`, wherever `XDG_STATE_HOME`
-points, so a redirected variable can't silence the record.
-
-**This is defence in depth, not a sandbox.** coop and the sessions it
-watches run as the same user on the same tmux server, so a session that
-has already been talked into running arbitrary commands can turn the
-arbiter on, write to your config, or replace the coop binary; nothing
-in-band can stop that. What this does buy is that an unattended judge
-misfiring — a stale screen, a poisoned transcript, a verdict about a
-dialog you already answered — costs you one wrong line of text next to a
-row you were going to look at anyway, and leaves it on the record. Keep
-your per-repo Claude Code permissions tight; the arbiter is not a
-substitute for them.
-
-If your Anthropic auth lives in environment variables, put it in
-`~/.claude/settings.json`'s `env` block instead — the judge does not
-inherit `ANTHROPIC_*` from anywhere.
-
-When the dialog belongs to a subagent rather than the session's main
-thread, the judge is told so by name. It still sees the main thread's
-last message — that's the plan the subagent was dispatched under — but
-labelled as the main thread's, so a `Bash` prompt from an `Explore`
-agent isn't judged against whatever the parent happened to be narrating.
-
-`coop peek <session>` survives as a debug aid for you: it prints a
-session's screen and its last assistant turn, most of the context the
-arbiter is handed.
 
 ## Toolbox
 
@@ -445,13 +339,12 @@ or personal `sdd`/`ledger` skills before — is [docs/work.md](docs/work.md).
 | Flag | Env | Default | Meaning |
 |------|-----|---------|---------|
 | `-socket` | `COOP_SOCKET` | `coop` | tmux socket name (`tmux -L`) |
-| `-config` | `COOP_CONFIG` | `~/.config/coop/config.json` | the file below: repo list, tmux overrides, `arbiter.model` |
+| `-config` | `COOP_CONFIG` | `~/.config/coop/config.json` | the file below: repo list, tmux overrides, toolbox settings |
 | `-claude-cmd` | `COOP_CLAUDE_CMD` | `claude` | the command a new session runs |
 | `-hooks` | `COOP_HOOKS` | on | publish status through `coop hook` (see [How it works](#how-it-works)). `0` or `false` opts out, which drops those sessions to title-only status |
 | `-plugin` | `COOP_PLUGIN` | on | inject coop's skills (`/coop:init` and the [work store](#work-store) skills) into new sessions. `0` or `false` opts out |
 | `-allowed-cmds` | `COOP_ALLOWED_CMDS` | `claude,node` | commands quick-send may target (`""` = never send) |
 | `-done-ttl` | `COOP_DONE_TTL` | `5m` | how long a finished session shows `done` before decaying to idle (`0` disables) |
-| `arbiter.model` (config.json) | — | `sonnet` | model each triage episode runs (`claude -p --model <model>`) |
 | `toolbox.enabled` (config.json) | — | on | `false` stops new sessions getting shims |
 | `toolbox.engine` (config.json) | — | `docker` | container engine (`podman` works) |
 | `toolbox.idle_timeout` (config.json) | — | `30m` | how long a toolbox container sits idle before exiting itself (`"0"` = never) |
@@ -464,7 +357,6 @@ appends to `repos`; anything else in the file is left as you wrote it:
 {
   "repos": ["~/proj/foo"],
   "tmux": ["set -g history-limit 100000", "set -g mouse off"],
-  "arbiter": {"model": "sonnet"},
   "toolbox": {"enabled": true, "engine": "docker", "idle_timeout": "30m"}
 }
 ```

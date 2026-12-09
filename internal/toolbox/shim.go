@@ -20,8 +20,8 @@ const ManifestPath = "/etc/coop/tools"
 //     the monitored pane where the shim directory is first. The
 //     container's tmux would then talk to the host's server across a
 //     protocol version it does not speak — and because coop hook is
-//     silent and always exits 0, the whole hook status tier and the
-//     arbiter would degrade to title-only with nothing logged anywhere.
+//     silent and always exits 0, the whole hook status tier would
+//     degrade to title-only with nothing logged anywhere.
 //   - docker/podman. coop tools exec inherits the same shimmed PATH and
 //     resolves the engine through it, so a shimmed engine means the shim
 //     calls coop tools exec, which finds the shim again, until the

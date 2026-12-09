@@ -9,9 +9,7 @@ SOCKET="coop-e2e-$$"
 TMPD="$(mktemp -d)"
 # coop's state under the throwaway dir: the server is started below by
 # this shell, so every pane on the socket inherits it. Belt and braces
-# only — nothing this run does should write state at all, and the paths
-# the judge itself uses (claims, audit, judge log) deliberately ignore
-# this variable, since a monitored session can set it. See hub.claimRoot.
+# only — nothing this run does should write state at all.
 export XDG_STATE_HOME="$TMPD/state"
 cleanup() { tmux -L "$SOCKET" kill-server 2>/dev/null || true; rm -rf "$TMPD"; }
 trap cleanup EXIT
@@ -98,45 +96,6 @@ wait_for "stub" "$nav"
 wait_for_title "NEEDS INPUT" "$live"
 wait_for "1. Yes" "$live"      # nested client renders the stub's screen
 echo "ok: discovery, status, live preview"
-
-# The stub's hook fired above with the arbiter mode still unset (the
-# default before anything in this script has touched
-# @coop_arbiter_mode) — spawnJudge must bail out before it claims the
-# episode, or a mode flip later would find that dialog already spent.
-# The judge process itself is the observable, not the claim file: claims
-# live under the password database's home (hub.claimRoot ignores
-# XDG_STATE_HOME on purpose), so this run cannot look at them without
-# reaching into the developer's real home. A spawned judge would be a
-# live `coop-e2e judge` process — and would go on to run a real
-# `claude -p`, which is exactly what must never happen here.
-# The bracket is the ps|grep trick: it matches the same text, but the
-# pattern string itself never appears in a command line, so a shell whose
-# cmdline holds this very line cannot match itself.
-judges="$(pgrep -fc "coop-e2e[ ]judge" || true)"
-[ "${judges:-0}" -eq 0 ] || {
-  echo "FAIL: $judges judge process(es) spawned with the arbiter mode off" >&2; exit 1; }
-echo "ok: no judge spawned while arbiter mode is off"
-
-opt_is() { # opt_is <option> <want>
-  for _ in $(seq 40); do
-    [ "$(tmux -L "$SOCKET" show-options -gqv "$1")" = "$2" ] && return 0
-    sleep 0.25
-  done
-  echo "FAIL: $1 never became '$2' (got '$(tmux -L "$SOCKET" show-options -gqv "$1")')" >&2
-  exit 1
-}
-
-# a toggles the socket-global mode off -> recommend -> off. It is
-# pure tmux state (no hook fires from pressing it), so this is safe to
-# run any time — but it runs last regardless, after every assertion
-# that depends on the stub's one and only hook event, so a stray hook
-# firing during the toggle is never a possibility either.
-mode_is() { opt_is @coop_arbiter_mode "$1"; }
-tmux -L "$SOCKET" send-keys -t "$nav" "a"
-mode_is recommend
-tmux -L "$SOCKET" send-keys -t "$nav" "a"
-mode_is ""
-echo "ok: a toggles arbiter mode off -> recommend -> off"
 
 # A second session; selecting it must retarget the live pane.
 tmux -L "$SOCKET" new-session -d -s zstub -c "$TMPD/zstub" "sleep 300"

@@ -191,18 +191,6 @@ func main() {
 		os.Exit(runHookCLI(os.Stdin, os.Stdout, os.Getenv))
 	}
 
-	// coop peek: a human debug aid, and the same pre-flag dispatch for
-	// the same reason — another process calling in must not pay for a TUI
-	// it will never draw.
-	if isArbiterCmd(os.Args[1:]) {
-		os.Exit(runArbiterCLI(os.Args[1:], os.Stdout, os.Stderr))
-	}
-
-	// One headless triage episode, spawned detached by coop hook.
-	if isJudgeCmd(os.Args[1:]) {
-		os.Exit(runJudgeCLI(os.Args[1:]))
-	}
-
 	// The shim's target, called once per shimmed command. Dispatched
 	// before flags for the same reason coop hook is: it must be cheap.
 	if isToolsCmd(os.Args[1:]) {
@@ -241,7 +229,7 @@ func main() {
 	// Separate from -hooks on purpose: both flags happen to require a
 	// real claude that accepts flags, but they inject different things
 	// for different reasons, and one switch named after the other would
-	// mean the e2e's fake claude turns off the arbiter's status tier to
+	// mean the e2e's fake claude turns off the status tier to
 	// say something about a skill.
 	pluginEnv := envOr("COOP_PLUGIN", "1")
 	plugin := flag.Bool("plugin", pluginEnv != "0" && pluginEnv != "false",

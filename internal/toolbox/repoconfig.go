@@ -255,17 +255,16 @@ func parseMount(spec string) (Mount, error) {
 
 // refuseCoopDirs rejects a mount covering coop's own config or state
 // directory. Not as a boundary — a session with code execution writes
-// those directly on the host, so this stops nothing determined. It is
-// the reasoning behind the arbiter's gates: it stops an unattended
-// own-goal where a container rewrites arbiter.md or the claims directory
-// by accident, and it costs one check.
+// those directly on the host, so this stops nothing determined. It stops
+// an unattended own-goal where a container rewrites config.json or
+// another repo's shims by accident, and it costs one check.
 //
 // A parent counts, since mounting ~ would carry both. So does a child,
 // and that is the sharper case of the two: ~/.local/state/coop/toolbox/
 // <slug>/bin holds *another* repo's shims, which are #!/bin/sh scripts
 // that run on the host the moment that repo's session calls python3, and
-// ~/.config/coop/arbiter.md is the policy the judge obeys. Naming either
-// one directly is no safer than naming the directory above it.
+// ~/.config/coop/config.json holds commands coop runs at launch. Naming
+// either one directly is no safer than naming the directory above it.
 func refuseCoopDirs(abs string) error {
 	home := userHome()
 	if home == "" {

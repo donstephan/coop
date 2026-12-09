@@ -21,10 +21,6 @@ type Config struct {
 	// Tmux lists extra tmux commands ("set -g mouse off") chained after
 	// coop's built-in defaults at server start, so they win.
 	Tmux []string `json:"tmux"`
-	// Arbiter configures the a-key triage judge.
-	Arbiter struct {
-		Model string `json:"model"` // claude model id/alias; "" = sonnet
-	} `json:"arbiter"`
 	// Toolbox configures the per-repo tooling container.
 	Toolbox struct {
 		// Enabled is a pointer so an absent key ("") differs from an

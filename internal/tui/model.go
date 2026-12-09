@@ -27,15 +27,14 @@ import (
 type tickMsg time.Time
 
 type pollMsg struct {
-	panes       []hub.Pane
-	hubs        []string // sessions marked @coop — every hub instance's own
-	liveGone    bool
-	title       string // live pane title set during the poll; "" if none
-	arbiterMode string // socket-global arbiter mode read this poll
-	boards      []work.RepoBoard
-	scanned     bool              // the work store was scanned this poll; boards is fresh
-	roots       map[string]string // pane path → repo root, from that scan
-	err         error
+	panes    []hub.Pane
+	hubs     []string // sessions marked @coop — every hub instance's own
+	liveGone bool
+	title    string // live pane title set during the poll; "" if none
+	boards   []work.RepoBoard
+	scanned  bool              // the work store was scanned this poll; boards is fresh
+	roots    map[string]string // pane path → repo root, from that scan
+	err      error
 }
 
 type focusedMsg struct{ err error }
@@ -134,9 +133,6 @@ type Model struct {
 	// addRepo writes a repo into the config and returns the directory it
 	// resolved to; nil when there is no config to write.
 	addRepo func(repo string) (string, error)
-	// arbiterMode: the socket-global arbiter mode, refreshed from every
-	// poll; hub.ArbiterModeOff until the first one lands.
-	arbiterMode string
 
 	// work is the injected work store; nil disables work mode. boards is
 	// the last scan's result, refreshed every scanEvery ticks or sooner
@@ -188,7 +184,6 @@ func New(tm hub.Tmux, allowed []string, hubSession, socket, selfPane string,
 		loadRepos:  loadRepos, addRepo: addRepo, done: hub.NewDoneTracker(doneTTL, tm),
 		notify:      hub.NewNotifyTracker(tm),
 		transcripts: hub.DefaultTranscripts().Stats,
-		arbiterMode: hub.ArbiterModeOff,
 		now:         time.Now,
 		focused:     true, width: 80, height: 24}
 }
@@ -250,14 +245,6 @@ func (m Model) poll() tea.Cmd {
 		for _, p := range notify.Apply(panes) {
 			hub.NotifySend(p.Session, cleanTitle(p.Title))
 		}
-		// Retire stale episode markers on panes that have no hook state
-		// to clear them itself (hand-started sessions, -hooks=false) —
-		// needs derived statuses, so it runs here rather than in Update.
-		hub.RetireStaleEpisodes(tm, panes)
-		// One extra tmux call a second buys the mode without depending on
-		// whether #{@coop_arbiter_mode} resolves globally in a pane
-		// format — it probably does, but not verifiably on tmux 3.4.
-		mode := hub.ArbiterMode(tm)
 		done.Apply(panes, visitedFunc(tm, hubSession, live, liveTarget), time.Now())
 		hub.SortPanes(panes)
 		liveGone := live != "" && !paneExists(all, live)
@@ -289,7 +276,7 @@ func (m Model) poll() tea.Cmd {
 			boards = boardsOf(repos)
 		}
 		return pollMsg{panes: panes, hubs: hubs, liveGone: liveGone, title: title,
-			arbiterMode: mode, boards: boards, roots: roots, scanned: scan}
+			boards: boards, roots: roots, scanned: scan}
 	}
 }
 
@@ -600,27 +587,22 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 }
 
 // syncMsg recomputes the footer message and rewinds the box whenever the
-// text changes — a new selection, a new error or a cleared note should
-// always start at the top.
+// text changes — a new error should always start at the top.
 func (m Model) syncMsg() Model {
-	text, _ := m.message()
+	text := m.message()
 	if text != m.msg {
 		m.msg, m.msgScroll = text, 0
 	}
 	return m
 }
 
-// message is the footer message box's contents: the most urgent of the
-// action error, the poll error and the selected row's arbiter line, with
-// the style it renders in.
-func (m Model) message() (string, lipgloss.Style) {
-	switch {
-	case m.actionErr != "":
-		return m.actionErr, errStyle
-	case m.errMsg != "":
-		return m.errMsg, errStyle
+// message is the footer message box's contents: the action error, else
+// the poll error.
+func (m Model) message() string {
+	if m.actionErr != "" {
+		return m.actionErr
 	}
-	return m.arbiterDetail()
+	return m.errMsg
 }
 
 func (m Model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
@@ -649,7 +631,6 @@ func (m Model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		if msg.title != "" {
 			m.liveTitle = msg.title
 		}
-		m.arbiterMode = msg.arbiterMode
 		if msg.scanned {
 			m.boards, m.paneRoots = msg.boards, msg.roots
 			m.scanDue = false
@@ -1185,32 +1166,12 @@ func (m Model) handleKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		// land on the next poll tick.
 		m.statCol = m.statCol.next()
 		return m, m.resizeSelf()
-	case "a":
-		// Toggle off ↔ recommend. Mode is a socket-global tmux option, not
-		// a session's existence, so turning it off is a write like any
-		// other — no confirm. There is no third mode: the arbiter cannot
-		// send keys, so the only question is whether it judges at all.
-		next := hub.ArbiterModeRecommend
-		if m.arbiterMode == hub.ArbiterModeRecommend {
-			next = hub.ArbiterModeOff
-		}
-		m.arbiterMode = next // optimistic; the next poll is authoritative
-		return m, m.arbiterModeCmd(next)
 	case "w":
 		if m.work == nil {
 			m.actionErr = "work board unavailable"
 			return m, nil
 		}
 		return m, m.workOpenCmd()
-	case " ":
-		// Apply the arbiter's suggestion: the same send the digit key
-		// makes, minus reading the number out of the note. This is the
-		// only path from a verdict to a keystroke, and a human presses
-		// it — the judge itself can only annotate.
-		if s := m.selectedSuggest(); s != "" {
-			return m, m.answerCmd(m.selectedID, s)
-		}
-		m.actionErr = "no arbiter suggestion for this session"
 	case "0", "1", "2", "3", "4", "5", "6", "7", "8", "9":
 		if m.selectedID != "" {
 			return m, m.answerCmd(m.selectedID, msg.String())
@@ -1376,15 +1337,6 @@ func (m Model) addRepoCmd(repo string) tea.Cmd {
 	}
 }
 
-// arbiterModeCmd writes the socket-global mode. Best-effort: the footer
-// shows the mode from poll data, so a miss self-heals next tick.
-func (m Model) arbiterModeCmd(mode string) tea.Cmd {
-	tm := m.tmux
-	return func() tea.Msg {
-		return sentMsg{err: hub.SetArbiterMode(tm, mode)}
-	}
-}
-
 var (
 	titleStyle  = lipgloss.NewStyle().Bold(true)
 	cursorStyle = lipgloss.NewStyle().Bold(true)
@@ -1449,8 +1401,8 @@ func isFinished(p hub.Pane) bool {
 // titleWidth is the row's title column, in display cells.
 const titleWidth = 32
 
-// navWidth is the nav pane's pinned width: cursor (2) + glyph, arbiter
-// mark, and gap (3) + title column (titleWidth+1) + age ("12h34m"),
+// navWidth is the nav pane's pinned width: cursor (2) + glyph and
+// gap (3) + title column (titleWidth+1) + age ("12h34m"),
 // plus 4 cells for the frame's borders and padding.
 const navWidth = 48
 
@@ -1727,13 +1679,8 @@ func (m Model) viewNav() string {
 		if isFinished(p) {
 			st, glyph = finishedStyle, finishedGlyph
 		}
-		mark := " "
-		title := cleanTitle(p.Title)
-		if p.ArbiterNote != "" {
-			mark = "!" // arbiter escalated — detail line has the note
-		}
-		line := pad(st.Render(glyph+mark+" "+
-			truncate(title, titleWidth)), titleWidth+4) +
+		line := pad(st.Render(glyph+"  "+
+			truncate(cleanTitle(p.Title), titleWidth)), titleWidth+4) +
 			age(p.Since())
 		if m.statCol != statColOff {
 			line = pad(line, navWidth-6) + footStyle.Render(statText(p, m.statCol))
@@ -1928,7 +1875,7 @@ func (m Model) viewFooter() string {
 	}
 	box, overflow := m.viewMsgBox(inner)
 
-	hints := []string{"↑/↓ select", "enter focus", "n new", m.arbiterHint(), "? help"}
+	hints := []string{"↑/↓ select", "enter focus", "n new", "? help"}
 	switch {
 	case m.workAdding:
 		hints = []string{"enter add", "esc cancel"}
@@ -1945,18 +1892,15 @@ func (m Model) viewFooter() string {
 		}
 	case m.showHelp:
 		hints = []string{"↑/↓ select", "enter focus", "tab next input",
-			"shift+←/→ switch pane", "0-9 answer", "space apply suggestion",
-			"bksp erase", "/ command", "n new", "d duplicate", "x kill", "s stats", m.arbiterHint(),
+			"shift+←/→ switch pane", "0-9 answer",
+			"bksp erase", "/ command", "n new", "d duplicate", "x kill", "s stats",
 			"w work board",
 			"pgup/pgdn scroll msg", "q quit", "? close"}
 	default:
-		// Contextual chips, most actionable first — rows are scarce at
-		// navWidth, so neither is worth a permanent slot.
+		// Rows are scarce at navWidth, so this is not worth a permanent
+		// slot.
 		if overflow {
 			hints = append([]string{"pgup/pgdn scroll"}, hints...)
-		}
-		if s := m.selectedSuggest(); s != "" {
-			hints = append([]string{"space apply " + s}, hints...)
 		}
 	}
 	foot := flowHints(hints, inner)
@@ -1988,13 +1932,13 @@ func viewConfirm(width int, question string, keys ...string) string {
 // viewMsgBox renders the message wrapped to width, windowed to the visible
 // line cap, and reports whether there is more of it than fits.
 func (m Model) viewMsgBox(width int) (string, bool) {
-	text, style := m.message()
+	text := m.message()
 	if text == "" {
 		return "", false
 	}
 	lines, total := wrapMsg(text, width, m.msgBoxMax(), m.msgScroll)
 	for i, l := range lines {
-		lines[i] = style.Render(l)
+		lines[i] = errStyle.Render(l)
 	}
 	return strings.Join(lines, "\n"), total > len(lines)
 }
@@ -2044,37 +1988,6 @@ func wrapMsg(text string, width, max, offset int) ([]string, int) {
 	}
 	end := min(offset+max, len(lines))
 	return lines[offset:end], len(lines)
-}
-
-// arbiterHint is the a key's footer chip, doubling as the mode display:
-// "a arbiter off|recommend".
-func (m Model) arbiterHint() string {
-	return "a arbiter " + m.arbiterMode
-}
-
-// selectedSuggest is the digit the space key would apply for the
-// selected row: the arbiter's suggestion, or "" when it has none.
-func (m Model) selectedSuggest() string {
-	i := m.indexOf(m.selectedID)
-	if i < 0 {
-		return ""
-	}
-	return hub.ArbiterSuggestOf(m.panes[i])
-}
-
-// arbiterDetail is the selected row's arbiter line: the active escalation
-// note, or nothing. A note is all there is — the arbiter never answers, so
-// there is no past answer to report. The text comes back unstyled so it
-// can be wrapped before the style is applied per line.
-func (m Model) arbiterDetail() (string, lipgloss.Style) {
-	i := m.indexOf(m.selectedID)
-	if i < 0 {
-		return "", footStyle
-	}
-	if p := m.panes[i]; p.ArbiterNote != "" {
-		return "arbiter: " + p.ArbiterNote, needsStyle
-	}
-	return "", footStyle
 }
 
 // flowHints packs hint items into "·"-separated lines that fit width, so

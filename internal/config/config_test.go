@@ -106,20 +106,6 @@ func TestSplitCommandErrors(t *testing.T) {
 	}
 }
 
-func TestLoadArbiterModel(t *testing.T) {
-	p := filepath.Join(t.TempDir(), "config.json")
-	if err := os.WriteFile(p, []byte(`{"arbiter":{"model":"opus"}}`), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	c, err := Load(p)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if c.Arbiter.Model != "opus" {
-		t.Errorf("model = %q", c.Arbiter.Model)
-	}
-}
-
 func TestDefaultPath(t *testing.T) {
 	t.Setenv("HOME", "/home/test")
 	if got := DefaultPath(); got != "/home/test/.config/coop/config.json" {

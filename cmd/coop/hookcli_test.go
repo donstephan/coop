@@ -102,7 +102,7 @@ func TestRunHookCLIEmitsSessionNote(t *testing.T) {
 }
 
 func TestIsHookCmd(t *testing.T) {
-	if !isHookCmd([]string{"hook"}) || isHookCmd([]string{"peek"}) || isHookCmd(nil) {
+	if !isHookCmd([]string{"hook"}) || isHookCmd([]string{"work"}) || isHookCmd(nil) {
 		t.Error("isHookCmd misdetects")
 	}
 }

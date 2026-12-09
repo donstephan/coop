@@ -19,9 +19,9 @@ import (
 
 // userHome resolves the home directory from the password database, not
 // $HOME, and never from $XDG_STATE_HOME. coop tools exec runs inside the
-// monitored pane, where both of those are the session's to set — the same
-// reasoning as claimRoot in internal/hub/judgeexec.go. Indirected through
-// a var so tests can point the state tree at a t.TempDir(); a test cannot
+// monitored pane, where both of those are the session's to set: an env block
+// in a repo's .claude/settings.json is enough. Indirected through a var
+// so tests can point the state tree at a t.TempDir(); a test cannot
 // redirect it with an environment variable, because not being redirectable
 // by one is the property this has.
 var userHome = passwdHome

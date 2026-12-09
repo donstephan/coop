@@ -98,7 +98,7 @@ func TestParseMountsRejects(t *testing.T) {
 		// A child is the sharper case: this one is another repo's shim
 		// directory, whose contents run on the host.
 		"child of state":  "~/.local/state/coop/toolbox/beta-0000/bin:rw",
-		"child of config": "~/.config/coop/arbiter.md",
+		"child of config": "~/.config/coop/config.json",
 	}
 	for name, spec := range cases {
 		if _, err := ParseMounts([]string{spec}); err == nil {

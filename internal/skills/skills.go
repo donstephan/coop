@@ -42,7 +42,7 @@ const referencePath = "skills/init/references/toolbox.md"
 // ~/.local/state (the same convention as DefaultHookSettingsPath, and
 // honouring XDG for the same reason: this is written at hub launch from
 // the operator's shell, not from a monitored pane whose environment is
-// the judged session's to set). "" disables injection — a machine with
+// that session's to set). "" disables injection — a machine with
 // no resolvable home.
 func DefaultPluginDir() string {
 	if d := os.Getenv("XDG_STATE_HOME"); d != "" {

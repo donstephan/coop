@@ -1,7 +1,6 @@
 package hub
 
 import (
-	"strings"
 	"testing"
 )
 
@@ -182,60 +181,6 @@ func TestSortPanesStableWithinGroup(t *testing.T) {
 	}
 }
 
-// Screen fixtures captured from live Claude Code panes (2026-07-23).
-const screenQuestionDialog = ` ☐ Debug probe 2
-Second probe — answer anything; the screen recorder is capturing the text.
-❯ 1. Done
-     Captures the dialog footer text as a real fixture.
-  2. Fine
-     Same effect.
-  3. Type something.
-Enter to select · ↑/↓ to navigate · Esc to cancel`
-
-const screenPermissionDialog = `Bash(rm -rf build/)
-Do you want to proceed?
-❯ 1. Yes
-  2. No, and tell Claude what to do differently (esc)`
-
-const screenIdle = `▐▛███▜▌   Claude Code v2.1.218
-▝▜█████▛▘  Fable 5 · Claude Max
-❯ 
-  ⏸ manual mode on · ? for shortcuts · ← for agents`
-
-const screenWorking = `● Confirmed — the Vitest layer parses real PEMs cleanly.
-+ Choreographing… (2m 43s · ↓ 8.6k tokens · thinking)
-  Tip: Use /btw to ask a quick side question`
-
-func TestNeedsInputScreen(t *testing.T) {
-	cases := []struct {
-		name   string
-		screen string
-		want   bool
-	}{
-		{"question dialog", screenQuestionDialog, true},
-		{"permission dialog", screenPermissionDialog, true},
-		{"idle prompt", screenIdle, false},
-		{"working", screenWorking, false},
-		{"empty", "", false},
-		{"bare caret is not an option row", "❯ \n", false},
-		{"do-you-want prose alone is not a dialog", "Do you want me to refactor this?\n❯ \n", false},
-	}
-	for _, c := range cases {
-		if got := NeedsInputScreen(c.screen); got != c.want {
-			t.Errorf("%s: NeedsInputScreen = %v, want %v", c.name, got, c.want)
-		}
-	}
-}
-
-// Dialog markers must only count near the bottom of the screen — an old
-// answered dialog high up in a tall capture is history, not a prompt.
-func TestNeedsInputScreenIgnoresScrollback(t *testing.T) {
-	old := screenQuestionDialog + "\n" + strings.Repeat("filler line\n", 30) + "❯ \n"
-	if NeedsInputScreen(old) {
-		t.Error("dialog text outside the last 15 lines should not count")
-	}
-}
-
 // Panes with no hook-published Claude state (nothing in p.Claude) fall
 // back to the title heuristics entirely — this is that fallback's only
 // input, so DeriveStatuses must still produce a status from it alone.
@@ -245,27 +190,5 @@ func TestDeriveStatusesTitleFallback(t *testing.T) {
 	if panes[0].Status != StatusIdle || panes[1].Status != StatusWorking {
 		t.Fatalf("title-only panes should still derive a status, got %v %v",
 			panes[0].Status, panes[1].Status)
-	}
-}
-
-// Real capture-pane -e output wraps everything in color codes and uses
-// NBSP after the caret — the matcher must see through both.
-func TestNeedsInputScreenWithANSICapture(t *testing.T) {
-	ansi := "\x1b[1mDo you want to proceed?\x1b[0m\n" +
-		"\x1b[38;5;246m❯ \x1b[39m1. Yes\n" +
-		"  \x1b[38;5;246m2. No, and tell Claude what to do differently (esc)\x1b[39m\n"
-	if !NeedsInputScreen(ansi) {
-		t.Error("ANSI-wrapped dialog should be detected")
-	}
-	ansiIdle := "\x1b[38;5;246m❯ \x1b[39m\n\x1b[2m⏸ manual mode on · ? for shortcuts\x1b[0m\n"
-	if NeedsInputScreen(ansiIdle) {
-		t.Error("ANSI-wrapped idle caret must not be detected")
-	}
-}
-
-func TestStripANSI(t *testing.T) {
-	in := "\x1b[1mbold\x1b[0m and \x1b]0;title\x07plain"
-	if got := StripANSI(in); got != "bold and plain" {
-		t.Errorf("StripANSI = %q", got)
 	}
 }
