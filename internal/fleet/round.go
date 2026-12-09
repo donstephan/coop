@@ -5,13 +5,19 @@ import (
 	"strconv"
 	"strings"
 
+	"coop/internal/agent"
 	"coop/internal/hub"
 	"coop/internal/work"
 )
 
 const defaultLimit = 3
 
-type Entry struct{ Slug, Step string }
+// Entry is one round line. Agent is "" when the line names none, which
+// leaves the choice to `coop work launch`.
+type Entry struct {
+	Slug, Step string
+	Agent      agent.Kind
+}
 
 type Round struct {
 	Limit      int
@@ -37,15 +43,24 @@ func ParseRound(text string) Round {
 			continue
 		}
 		f := strings.Fields(stripBullet(line))
-		if len(f) != 2 || !work.ValidSlug(f[0]) || !hub.ValidStep(f[1]) {
+		if len(f) < 2 || len(f) > 3 || !work.ValidSlug(f[0]) || !hub.ValidStep(f[1]) {
 			r.Unreadable = append(r.Unreadable, line)
 			continue
+		}
+		var kind agent.Kind
+		if len(f) == 3 {
+			k, ok := agent.Parse(f[2])
+			if !ok {
+				r.Unreadable = append(r.Unreadable, line)
+				continue
+			}
+			kind = k
 		}
 		if seen[f[0]] {
 			continue
 		}
 		seen[f[0]] = true
-		r.Entries = append(r.Entries, Entry{f[0], f[1]})
+		r.Entries = append(r.Entries, Entry{Slug: f[0], Step: f[1], Agent: kind})
 	}
 	return r
 }

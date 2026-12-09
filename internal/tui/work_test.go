@@ -15,6 +15,7 @@ import (
 	tea "github.com/charmbracelet/bubbletea"
 	"github.com/charmbracelet/lipgloss"
 
+	"coop/internal/agent"
 	"coop/internal/fleet"
 	"coop/internal/hub"
 	"coop/internal/work"
@@ -165,7 +166,7 @@ func TestWorkReposDedupesConfigAndPanes(t *testing.T) {
 	mkrepo := func(name string) string {
 		t.Helper()
 		dir := filepath.Join(root, name)
-		if err := os.MkdirAll(filepath.Join(dir, ".git"), 0o755); err != nil {
+		if err := os.MkdirAll(filepath.Join(dir, ".git", "HEAD"), 0o755); err != nil {
 			t.Fatal(err)
 		}
 		return dir
@@ -207,7 +208,7 @@ func TestNavHeadingShowsRepoCounts(t *testing.T) {
 	root := t.TempDir()
 	alpha, beta, gamma := filepath.Join(root, "alpha"), filepath.Join(root, "beta"), filepath.Join(root, "gamma")
 	for _, r := range []string{alpha, beta, gamma} {
-		if err := os.MkdirAll(filepath.Join(r, ".git"), 0o755); err != nil {
+		if err := os.MkdirAll(filepath.Join(r, ".git", "HEAD"), 0o755); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -1370,7 +1371,7 @@ func TestLaunchPromptByStage(t *testing.T) {
 			t.Errorf("%s: created = %v, want %s%s", stage, f.created, want, launchSlug)
 		}
 	}
-	if got := fleet.Prompt(work.StageReview, launchSlug); got != "" {
+	if got := fleet.Prompt(agent.Claude, work.StageReview, launchSlug); got != "" {
 		t.Errorf("fleet.Prompt(review) = %q, want none", got)
 	}
 }
@@ -1718,5 +1719,158 @@ func TestWorkViewFinishedCarrier(t *testing.T) {
 	}
 	if l := card("one-live"); !strings.Contains(l, "●") {
 		t.Errorf("row with an unfinished carrier = %q, want ●", l)
+	}
+}
+
+func bothAgents(m Model) Model {
+	return m.WithAgents(agent.Set{Claude: "claude", Codex: "codex"}, wrapCodexTest)
+}
+
+// wrapCodexTest leaves a mark, so a Codex choice launched as a Claude
+// session shows.
+func wrapCodexTest(_, cmd string) string { return "wrap-codex " + cmd }
+
+func TestLaunchCardAsksAgent(t *testing.T) {
+	f := &fakeTmux{}
+	m := bothAgents(launchModel(f, launchCardOf(work.StageSpecced), nil))
+
+	m, cmd := press(t, m, "enter")
+	foot := m.viewFooter()
+	if cmd != nil || len(f.created) != 0 {
+		t.Fatalf("enter created a session before asking: cmd=%v created=%v", cmd != nil, f.created)
+	}
+	for _, want := range []string{"start with claude or codex?", "c claude", "x codex", "enter claude", "esc cancel"} {
+		if !strings.Contains(foot, want) {
+			t.Errorf("footer lacks %q:\n%s", want, foot)
+		}
+	}
+
+	m2, cmd := press(t, m, "x")
+	if cmd == nil {
+		t.Fatalf("x returned no command (actionErr %q)", m2.actionErr)
+	}
+	cmd()
+	if len(f.created) != 1 || f.created[0][2] != "wrap-codex codex '$coop-plan "+launchSlug+"'" {
+		t.Fatalf("x created %v, want codex $coop-plan", f.created)
+	}
+	if got := f.paneOpts["%7/"+hub.CardMarker]; got != launchSlug {
+		t.Errorf("card tag = %q, want %q", got, launchSlug)
+	}
+	if got := f.paneOpts["%7/"+hub.AgentMarker]; got != "codex" {
+		t.Errorf("agent tag = %q, want codex", got)
+	}
+
+	f.created, f.paneOpts = nil, nil
+	m2, cmd = press(t, m, "c")
+	cmd()
+	if got := f.paneOpts["%7/"+hub.AgentMarker]; got != "" {
+		t.Errorf("agent tag on a claude session = %q, want none", got)
+	}
+	if len(f.created) != 1 || f.created[0][2] != "claude '/coop:plan "+launchSlug+"'" {
+		t.Fatalf("c created %v, want claude", f.created)
+	}
+
+	f.created = nil
+	m2, cmd = press(t, m, "enter")
+	cmd()
+	if len(f.created) != 1 || !strings.HasPrefix(f.created[0][2], "claude ") {
+		t.Fatalf("enter created %v, want the remembered claude", f.created)
+	}
+
+	f.created = nil
+	m2, cmd = press(t, m, "q")
+	if cmd != nil || len(f.created) != 0 || m2.confirmAgent != "" {
+		t.Errorf("other key: cmd=%v created=%v armed=%q", cmd != nil, f.created, m2.confirmAgent)
+	}
+}
+
+func TestLaunchCardAgentAfterConfirm(t *testing.T) {
+	f := &fakeTmux{}
+	c := launchCardOf(work.StageSpecced)
+	c.Parked = true
+	m := bothAgents(launchModel(f, c, nil))
+	w := &fakeWork{}
+	var unparked []string
+	st := w.store()
+	st.Unpark = func(repo, slug string) error { unparked = append(unparked, slug); return nil }
+	m = m.WithWork(st)
+
+	m, _ = press(t, m, "enter")
+	if m.confirmLaunch == "" || m.confirmAgent != "" {
+		t.Fatalf("want the unpark question first: launch=%q agent=%q", m.confirmLaunch, m.confirmAgent)
+	}
+	m, cmd := press(t, m, "y")
+	if cmd != nil || m.confirmAgent == "" {
+		t.Fatalf("y should ask for the agent: cmd=%v agent=%q", cmd != nil, m.confirmAgent)
+	}
+	if len(unparked) != 0 {
+		t.Fatalf("unparked before a provider was chosen: %v", unparked)
+	}
+	m, cmd = press(t, m, "x")
+	if cmd == nil {
+		t.Fatalf("x returned no command (actionErr %q)", m.actionErr)
+	}
+	cmd()
+	if len(unparked) != 1 || len(f.created) != 1 {
+		t.Errorf("unparked=%v created=%v", unparked, f.created)
+	}
+	if len(f.created) == 1 && !strings.HasPrefix(f.created[0][2], "wrap-codex ") || f.paneOpts["%7/"+hub.AgentMarker] != "codex" {
+		t.Errorf("not a codex session: created=%v opts=%v", f.created, f.paneOpts)
+	}
+}
+
+func TestLaunchCardOneAgent(t *testing.T) {
+	f := &fakeTmux{}
+	m := launchModel(f, launchCardOf(work.StageSpecced), nil)
+	m = m.WithAgents(agent.Set{Codex: "codex"}, wrapCodexTest)
+	m, _ = runLaunch(t, m)
+	if m.confirmAgent != "" || len(f.created) != 1 || f.created[0][2] != "wrap-codex codex '$coop-plan "+launchSlug+"'" {
+		t.Errorf("created=%v armed=%q", f.created, m.confirmAgent)
+	}
+	if got := f.paneOpts["%7/"+hub.AgentMarker]; got != "codex" {
+		t.Errorf("agent tag = %q, want codex", got)
+	}
+}
+
+func TestLaunchCardJumpNeverAsks(t *testing.T) {
+	f := &fakeTmux{}
+	panes := []hub.Pane{{ID: "%1", Session: "sprocket-v2-fix-login", Cmd: "claude", Path: launchRepo, Card: launchSlug}}
+	m := bothAgents(launchModel(f, launchCardOf(work.StageSpecced), panes))
+	m, _ = press(t, m, "enter")
+	if m.confirmAgent != "" || len(f.created) != 0 || m.workMode {
+		t.Errorf("armed=%q created=%v workMode=%v", m.confirmAgent, f.created, m.workMode)
+	}
+}
+
+func TestLaunchCardRemembers(t *testing.T) {
+	f := &fakeTmux{}
+	m := bothAgents(launchModel(f, launchCardOf(work.StageSpecced), nil))
+	m, _ = press(t, m, "enter")
+	m, _ = press(t, m, "x")
+	m.workMode = true
+	m.launchSlug = ""
+	m, _ = press(t, m, "enter")
+	if foot := m.viewFooter(); !strings.Contains(foot, "enter codex") {
+		t.Errorf("footer should offer enter codex:\n%s", foot)
+	}
+}
+
+func TestLaunchCardNoAgent(t *testing.T) {
+	f := &fakeTmux{}
+	m := launchModel(f, launchCardOf(work.StageSpecced), nil)
+	m = m.WithAgents(agent.Set{}, func(_, cmd string) string { return cmd })
+	m, cmd := press(t, m, "enter")
+	if cmd != nil || len(f.created) != 0 || m.actionErr != "neither claude nor codex is on PATH" {
+		t.Errorf("cmd=%v created=%v actionErr=%q", cmd != nil, f.created, m.actionErr)
+	}
+}
+
+func TestLaunchClickInertWhileAskingAgent(t *testing.T) {
+	m := bothAgents(launchModel(&fakeTmux{}, launchCardOf(work.StageSpecced), nil))
+	m.focused = true
+	m, _ = press(t, m, "enter")
+	m, _ = click(t, m, 2, 2)
+	if m.confirmAgent == "" || m.workFocus != focusBoard {
+		t.Errorf("click while asking: armed=%q focus=%v", m.confirmAgent, m.workFocus)
 	}
 }

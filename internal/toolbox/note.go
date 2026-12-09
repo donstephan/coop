@@ -50,7 +50,7 @@ func ShimDirOn(path string) string {
 // session, and so has to be said, is the list, the host-path identity,
 // and the $HOME that swallows an install.
 func SessionNote(shimDir string) string {
-	tools := shimNames(shimDir)
+	tools := ShimNames(shimDir)
 	if len(tools) == 0 {
 		return ""
 	}
@@ -74,10 +74,10 @@ func SessionNote(shimDir string) string {
 		"this repo declares.\n"
 }
 
-// shimNames lists the shims actually written for a repo. Directory
+// ShimNames lists the shims actually written for a repo. Directory
 // entries only — WriteShims writes plain files, so anything else in there
 // is not a shim and would not be executed as one either.
-func shimNames(dir string) []string {
+func ShimNames(dir string) []string {
 	if dir == "" {
 		return nil
 	}

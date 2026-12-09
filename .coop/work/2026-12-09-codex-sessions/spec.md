@@ -229,6 +229,21 @@ skill named in a note is written the way Codex invokes it.
 
 ### Pre-approved commands
 
+> **Changed during implementation.** Review found ways round the rules below,
+> so what was built approves less. Where they differ, this wins:
+>
+> - The only `coop work` verbs approved are `finished`, `sessions` and
+>   `status`, and only when `coop` on `PATH` is coop itself. The rest either
+>   run inside the sandbox without asking, or ask.
+> - The list is carried in the session's own launch command
+>   (`COOP_CODEX_GRANTS`), not in a file, so a later launch can't widen it.
+> - Toolbox commands are approved only while the toolbox is on and
+>   `.coop/toolbox.json` and `.coop/tools.Dockerfile` are as they were at
+>   launch.
+> - "In the repo's container" doesn't contain an approved command: every
+>   toolbox container shares the host's `/tmp`, and coop's tmux socket with
+>   it.
+
 Claude sessions get a list of commands they may run without asking. Codex
 has no per-session way to pass one, so `coop hook` answers
 `PermissionRequest` with "allow" when **all** of these hold, and otherwise

@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	"coop/internal/agent"
 	"coop/internal/hub"
 	"coop/internal/work"
 )
@@ -17,7 +18,7 @@ var launchNow = time.Date(2026, 12, 4, 10, 0, 0, 0, time.UTC)
 func newRepo(t *testing.T) string {
 	t.Helper()
 	d := t.TempDir()
-	if err := os.Mkdir(filepath.Join(d, ".git"), 0o755); err != nil {
+	if err := os.MkdirAll(filepath.Join(d, ".git", "HEAD"), 0o755); err != nil {
 		t.Fatal(err)
 	}
 	return d
@@ -43,7 +44,7 @@ func touch(t *testing.T, repo, slug string, rel ...string) {
 	}
 }
 
-func plainOpts() LaunchOptions { return LaunchOptions{ClaudeCmd: "claude"} }
+func plainOpts() LaunchOptions { return LaunchOptions{Cmd: "claude"} }
 
 // noOpts fails the test if a launch resolves its options: a refused launch
 // must not, since resolving them writes files.
@@ -84,12 +85,31 @@ func TestLaunchPlannedStartsSDD(t *testing.T) {
 	}
 }
 
+func TestLaunchCodex(t *testing.T) {
+	repo := newRepo(t)
+	slug := plannedCard(t, repo)
+	tm := &fakeTmux{}
+	name, err := Launch(tm, repo, slug, func() LaunchOptions {
+		return LaunchOptions{Agent: agent.Codex, Cmd: "codex"}
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, want := tm.created[0][2], "codex '$coop-sdd "+slug+"'"; got != want {
+		t.Errorf("cmd = %q, want %q", got, want)
+	}
+	id := tm.sessions[name]
+	if tm.opts[id+"/"+hub.AgentMarker] != "codex" || tm.opts[id+"/"+hub.CardMarker] != slug {
+		t.Errorf("options = %v", tm.opts)
+	}
+}
+
 func TestLaunchWraps(t *testing.T) {
 	repo := newRepo(t)
 	slug := plannedCard(t, repo)
 	tm := &fakeTmux{}
 	_, err := Launch(tm, repo, slug, func() LaunchOptions {
-		return LaunchOptions{ClaudeCmd: "claude", Wrap: func(dir, cmd string) string {
+		return LaunchOptions{Cmd: "claude", Wrap: func(dir, cmd string) string {
 			return "wrap " + dir + " [" + cmd + "]"
 		}}
 	})

@@ -7,6 +7,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"coop/internal/agent"
 )
 
 // TranscriptStats is what one session's transcript says at a glance.
@@ -191,16 +193,18 @@ func tailStats(path string) (TranscriptStats, bool) {
 	return TranscriptStats{}, false
 }
 
-// AttachTranscriptStats fills in each pane's Stats from stats, which is
-// keyed by the session id Claude published (so panes without published
-// state are skipped — there is no way to find their transcript).
-func AttachTranscriptStats(panes []Pane, stats func(sessionID, cwd string) (TranscriptStats, bool)) {
-	if stats == nil {
-		return
-	}
+// AttachTranscriptStats fills in each pane's Stats from the reader for
+// its agent, keyed by the session id the pane's hooks published (so panes
+// without published state are skipped — there is no way to find their
+// transcript). Either reader may be nil.
+func AttachTranscriptStats(panes []Pane, claude, codex func(sessionID, cwd string) (TranscriptStats, bool)) {
 	for i := range panes {
 		p := &panes[i]
-		if p.Claude == nil || p.Claude.SessionID == "" {
+		stats := claude
+		if p.Agent == agent.Codex {
+			stats = codex
+		}
+		if stats == nil || p.Claude == nil || p.Claude.SessionID == "" {
 			continue
 		}
 		if s, ok := stats(p.Claude.SessionID, p.Claude.CWD); ok {

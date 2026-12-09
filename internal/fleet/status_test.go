@@ -5,6 +5,7 @@ import (
 	"testing"
 	"time"
 
+	"coop/internal/agent"
 	"coop/internal/hub"
 	"coop/internal/work"
 )
@@ -64,7 +65,7 @@ func TestClassify(t *testing.T) {
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
-			got, s := Classify(Entry{"alpha", c.step}, c.card, c.carriers)
+			got, s := Classify(Entry{Slug: "alpha", Step: c.step}, c.card, c.carriers)
 			if got != c.want {
 				t.Fatalf("got %s, want %s", got, c.want)
 			}
@@ -81,7 +82,7 @@ func TestClassifyPrefersActiveCarrier(t *testing.T) {
 		{Name: "old", Step: "plan", Status: "idle", Finished: true},
 		{Name: "new", Step: "sdd", Status: "busy"},
 	}
-	d, s := Classify(Entry{"alpha", "plan"}, card(work.StagePlanned), carriers)
+	d, s := Classify(Entry{Slug: "alpha", Step: "plan"}, card(work.StagePlanned), carriers)
 	if d != Running || s == nil || s.Name != "new" {
 		t.Fatalf("got %s %+v", d, s)
 	}
@@ -93,7 +94,7 @@ func TestClassifyPrefersUnfinishedIdleCarrier(t *testing.T) {
 		{Name: "old", Step: "plan", Status: "idle", Finished: true},
 		{Name: "open", Step: "plan", Status: "idle"},
 	}
-	d, s := Classify(Entry{"alpha", "plan"}, card(work.StagePlanned), carriers)
+	d, s := Classify(Entry{Slug: "alpha", Step: "plan"}, card(work.StagePlanned), carriers)
 	if d != PlanReview || s == nil || s.Name != "open" {
 		t.Fatalf("got %s %+v", d, s)
 	}
@@ -101,7 +102,7 @@ func TestClassifyPrefersUnfinishedIdleCarrier(t *testing.T) {
 
 func buildFixture() Status {
 	r := Round{Limit: 3, Unreadable: []string{"# Round"}, Entries: []Entry{
-		{"alpha", "sdd"}, {"beta", "plan"}, {"gamma", "plan"}, {"gone", "sdd"}}}
+		{Slug: "alpha", Step: "sdd"}, {Slug: "beta", Step: "plan"}, {Slug: "gamma", Step: "plan"}, {Slug: "gone", Step: "sdd"}}}
 	cards := []work.Card{
 		{Slug: "alpha", Stage: work.StageImplementing, Detail: "4/9"},
 		{Slug: "beta", Stage: work.StageSpecced},
@@ -156,7 +157,7 @@ func TestBuild(t *testing.T) {
 }
 
 func TestBuildFreeNeverNegative(t *testing.T) {
-	r := Round{Limit: 1, Entries: []Entry{{"alpha", "sdd"}, {"beta", "sdd"}}}
+	r := Round{Limit: 1, Entries: []Entry{{Slug: "alpha", Step: "sdd"}, {Slug: "beta", Step: "sdd"}}}
 	cards := []work.Card{{Slug: "alpha", Stage: work.StageImplementing}, {Slug: "beta", Stage: work.StageImplementing}}
 	sessions := []Session{
 		{Name: "a", Card: "alpha", Status: "busy"},
@@ -170,7 +171,7 @@ func TestBuildFreeNeverNegative(t *testing.T) {
 
 // Two sessions on one card hold one slot.
 func TestBuildTwoCarriersOneSlot(t *testing.T) {
-	r := Round{Limit: 3, Entries: []Entry{{"alpha", "plan"}}}
+	r := Round{Limit: 3, Entries: []Entry{{Slug: "alpha", Step: "plan"}}}
 	cards := []work.Card{{Slug: "alpha", Stage: work.StagePlanned}}
 	sessions := []Session{
 		{Name: "old", Card: "alpha", Step: "plan", Status: "idle", Finished: true},
@@ -235,7 +236,7 @@ func TestFormatStatus(t *testing.T) {
 }
 
 func TestFormatStatusBlocked(t *testing.T) {
-	r := Round{Limit: 3, Entries: []Entry{{"alpha", "sdd"}}}
+	r := Round{Limit: 3, Entries: []Entry{{Slug: "alpha", Step: "sdd"}}}
 	cards := []work.Card{{Slug: "alpha", Stage: work.StagePlanned, Waiting: true, After: "beta"}}
 	got := FormatStatus(Build(r, cards, nil), statusNow)
 	if want := "1\tblocked\talpha\tsdd\tplanned\tafter beta"; got[1] != want {
@@ -244,11 +245,29 @@ func TestFormatStatusBlocked(t *testing.T) {
 }
 
 func TestFormatStatusReviewNamesOpenSession(t *testing.T) {
-	r := Round{Limit: 3, Entries: []Entry{{"alpha", "sdd"}}}
+	r := Round{Limit: 3, Entries: []Entry{{Slug: "alpha", Step: "sdd"}}}
 	cards := []work.Card{{Slug: "alpha", Stage: work.StageReview}}
 	sessions := []Session{{Name: "s-alpha", Card: "alpha", Step: "sdd", Status: "idle", Since: statusNow.Add(-3 * time.Minute)}}
 	got := FormatStatus(Build(r, cards, sessions), statusNow)
 	if want := "1\treview\talpha\tsdd\treview\ts-alpha idle 3m"; got[1] != want {
 		t.Fatalf("got %q, want %q", got[1], want)
+	}
+}
+
+func TestFormatStatusAgent(t *testing.T) {
+	r := Round{Limit: 3, Entries: []Entry{
+		{Slug: "alpha", Step: "sdd", Agent: agent.Codex},
+		{Slug: "beta", Step: "sdd"},
+	}}
+	cards := []work.Card{
+		{Slug: "alpha", Stage: work.StagePlanned},
+		{Slug: "beta", Stage: work.StagePlanned},
+	}
+	got := FormatStatus(Build(r, cards, nil), statusNow)
+	if want := "1\tready\talpha\tsdd codex\tplanned"; got[1] != want {
+		t.Errorf("got %q, want %q", got[1], want)
+	}
+	if want := "2\tready\tbeta\tsdd\tplanned"; got[2] != want {
+		t.Errorf("got %q, want %q", got[2], want)
 	}
 }

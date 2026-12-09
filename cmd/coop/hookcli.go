@@ -3,10 +3,12 @@ package main
 import (
 	"encoding/json"
 	"io"
+	"os"
 	"path/filepath"
 	"strings"
 	"time"
 
+	"coop/internal/agent"
 	"coop/internal/hub"
 	"coop/internal/toolbox"
 	"coop/internal/work"
@@ -37,26 +39,41 @@ func hookSocket(tmuxEnv string) string {
 // It always returns 0, and prints nothing except the one thing below:
 // hook stdout is parsed by Claude Code as JSON and stderr lands in the
 // session's transcript, so every failure here is a silent no-op — the
-// pane just stays on the title fallback until the next event.
-func runHookCLI(stdin io.Reader, stdout io.Writer, getenv func(string) string) int {
+// pane just stays on the title fallback until the next event. args is
+// os.Args[1:]; "hook codex" means Codex is calling.
+func runHookCLI(args []string, stdin io.Reader, stdout io.Writer, getenv func(string) string) int {
 	p, ok := hub.ParseHookPayload(stdin)
 	if !ok {
 		return 0
 	}
 	// Before the pane gate, because it is not about the pane: a session's
 	// toolbox is a property of its PATH, not of tmux.
-	emitSessionNote(stdout, p, getenv)
+	emitSessionNote(stdout, p, getenv, len(args) > 1 && args[1] == "codex")
+	// Before the pane gate too, and before ApplyHook: an approved request
+	// is answered at once, so the row must never be marked waiting for it.
+	if len(args) > 1 && args[1] == "codex" && codexApproves(p, getenv) {
+		stdout.Write([]byte(codexAllow)) // best-effort, like the note
+		return 0
+	}
 	pane := getenv("TMUX_PANE")
 	tmuxEnv := getenv("TMUX")
 	if pane == "" || tmuxEnv == "" {
 		return 0 // not in a tmux pane coop could mark
 	}
-	tm := &hub.ExecTmux{Socket: hookSocket(tmuxEnv)}
+	tm := hookTmux(hookSocket(tmuxEnv))
+	apply := hub.ApplyHook
+	if len(args) > 1 && args[1] == "codex" {
+		apply = hub.ApplyCodexHook
+	}
 	// Best-effort: a failed write is one stale status; the next event
 	// or the SessionEnd unset corrects it.
-	_ = hub.ApplyHook(tm, pane, p, time.Now())
+	_ = apply(tm, pane, p, time.Now())
 	return 0
 }
+
+// hookTmux is the tmux the hook writes through, a var so a test can watch
+// what the hook does to the row without a server.
+var hookTmux = func(socket string) hub.Tmux { return &hub.ExecTmux{Socket: socket} }
 
 // sessionNote resolves what this session should be told about its own
 // toolbox. A var because what is worth testing here is the wiring — which event prints, in what
@@ -120,7 +137,7 @@ type hookOutput struct {
 // Silent on every failure path, like everything else here: a session
 // missing this note behaves exactly as every session did before it
 // existed.
-func emitSessionNote(w io.Writer, p hub.HookPayload, getenv func(string) string) {
+func emitSessionNote(w io.Writer, p hub.HookPayload, getenv func(string) string, codex bool) {
 	if w == nil || p.Event != "SessionStart" {
 		return
 	}
@@ -130,6 +147,12 @@ func emitSessionNote(w io.Writer, p hub.HookPayload, getenv func(string) string)
 	}
 	if n := workNote(p.CWD); n != "" {
 		parts = append(parts, n)
+	}
+	if codex {
+		for i, part := range parts {
+			parts[i] = agent.CodexSkillNames(part)
+		}
+		parts = append(parts, codexNote(toolbox.ShimNames(toolbox.ShimDirOn(getenv("PATH")))))
 	}
 	if len(parts) == 0 {
 		return
@@ -143,4 +166,107 @@ func emitSessionNote(w io.Writer, p hub.HookPayload, getenv func(string) string)
 		return
 	}
 	w.Write(b) // best-effort: unreadable stdout is not worth a word anywhere
+}
+
+// codexAllow is Codex's PermissionRequest answer for "run it".
+const codexAllow = `{"hookSpecificOutput":{"hookEventName":"PermissionRequest","decision":{"behavior":"allow"}}}`
+
+// codexGrants and codexResolves are vars for the reason sessionNote is: the
+// wiring is what is worth testing here, and the real ones read the state
+// tree under the developer's own home.
+var (
+	codexGrants   = toolbox.CodexGrantsFrom
+	codexResolves = toolbox.ResolvesToShim
+	// codexToolboxOn is nil while the toolbox is on and config.json parses.
+	// Off, or unparseable, `coop tools exec` falls back to the host's copy of
+	// the tool, so approving the shim would run that copy unsandboxed.
+	codexToolboxOn = func() error { _, _, err := toolsSettings(); return err }
+	// codexCoopIsSelf reports whether a bare `coop` on path runs this binary.
+	codexCoopIsSelf = coopOnPathIsSelf
+)
+
+// coopOnPathIsSelf reports whether the first executable file named coop
+// along path is the running binary. A directory on PATH the session can
+// write ahead of the real one would otherwise run a planted coop outside
+// the sandbox. A relative or empty entry that holds one is whatever the cwd
+// says, so it fails; any error does too.
+func coopOnPathIsSelf(path string) bool {
+	exe, err := os.Executable()
+	if err != nil {
+		return false
+	}
+	self, err := os.Stat(exe)
+	if err != nil {
+		return false
+	}
+	for _, dir := range filepath.SplitList(path) {
+		st, err := os.Stat(filepath.Join(dir, "coop"))
+		if err != nil || !st.Mode().IsRegular() || st.Mode()&0o111 == 0 {
+			continue
+		}
+		return filepath.IsAbs(dir) && os.SameFile(st, self)
+	}
+	return false
+}
+
+// codexWorkVerbs is the `coop work` calls approved on Codex: the ones that
+// need tmux and write no file. It is not work.Grants(), because approval
+// takes the call out of the sandbox. The verbs that write under .coop would
+// follow a symlink the session put there to anywhere on the host, and work
+// inside the sandbox unasked anyway. launch would start a session with
+// whatever toolbox.json grants by then, and watch writes a lock file.
+var codexWorkVerbs = []string{"coop work finished", "coop work sessions", "coop work status"}
+
+// codexApproves reports whether a Codex PermissionRequest is for a command
+// the repo already allows. An approved command runs outside Codex's
+// sandbox, so every check must pass and anything doubtful falls through to
+// Codex's own prompt: one plain command (no shell syntax) that either is
+// one of codexWorkVerbs or has leading words matching a grant the session
+// was launched with and a name that really resolves to this repo's shim on
+// the session's PATH. Neither passes when the coop or the shim it names is
+// not the one this setup would run: a `coop` that is not this binary, or a
+// toolbox switched off, which makes the shim run the host's tool.
+func codexApproves(p hub.HookPayload, getenv func(string) string) bool {
+	if p.Event != "PermissionRequest" || p.ToolName != "Bash" {
+		return false
+	}
+	// A map, so that only a key spelt exactly "command" counts.
+	var input map[string]any
+	if json.Unmarshal(p.ToolInput, &input) != nil {
+		return false
+	}
+	command, _ := input["command"].(string)
+	words, ok := agent.SimpleCommand(command)
+	if !ok {
+		return false
+	}
+	path := getenv("PATH")
+	if len(words) == 3 && agent.Granted(words, codexWorkVerbs) {
+		return codexCoopIsSelf(path)
+	}
+	if codexToolboxOn() != nil {
+		return false
+	}
+	shimDir := toolbox.ShimDirOn(path)
+	if shimDir == "" || !agent.Granted(words, codexGrants(getenv(agent.GrantsEnv), shimDir)) {
+		return false
+	}
+	return codexResolves(path, shimDir, words[0])
+}
+
+// codexNote is what only a Codex session needs told: its sandbox blocks
+// docker and tmux, so shimmed tools and the granted coop work verbs must be
+// asked for escalated on the first try, as one plain command so the
+// PermissionRequest hook can approve it.
+func codexNote(tools []string) string {
+	var b strings.Builder
+	b.WriteString("coop: this is a Codex session, and its sandbox blocks docker and tmux. ")
+	b.WriteString("Ask for escalated permissions on the first try for ")
+	if len(tools) > 0 {
+		b.WriteString(strings.Join(tools, ", ") + ", and for ")
+	}
+	b.WriteString("`coop work` followed by finished, sessions, status, launch, watch, done, rm or park. ")
+	b.WriteString("Run each as one plain command, with no pipes, redirects or &&: coop approves the repo's allowed commands that way without asking. ")
+	b.WriteString("coop's skills are named $coop-brainstorm, $coop-plan, $coop-sdd, $coop-tdd, $coop-debug, $coop-ledger and $coop-init.")
+	return b.String()
 }

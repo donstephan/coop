@@ -32,7 +32,7 @@ func (s Status) String() string {
 // hasBell reports the needs-input title signals: tmux's latched bell
 // flag or the 🔔 Claude Code puts in the title.
 func hasBell(p Pane) bool {
-	return p.Bell || strings.Contains(p.Title, "🔔")
+	return p.Bell || strings.Contains(p.Title, "🔔") || codexAsk(p.Title)
 }
 
 // titleSpinner reports a braille spinner frame leading the title —
@@ -58,6 +58,11 @@ func StatusFor(p Pane) Status {
 				return StatusWorking
 			}
 			if st == StatusWorking && hasBell(p) {
+				return StatusNeedsInput
+			}
+			// Codex: answering one of two subagents' dialogs publishes
+			// idle while the other is still open, and only the title knows.
+			if st == StatusIdle && codexAsk(p.Title) {
 				return StatusNeedsInput
 			}
 			return st
@@ -88,4 +93,12 @@ func SortPanes(panes []Pane) {
 	sort.SliceStable(panes, func(i, j int) bool {
 		return panes[i].Repo() < panes[j].Repo()
 	})
+}
+
+// codexAsk reports Codex's own needs-input title: a bracketed marker
+// then "Action Required". The prefix is matched whole so a topic that
+// merely says "Action Required" does not read as waiting.
+func codexAsk(title string) bool {
+	return strings.HasPrefix(title, "[ ! ] Action Required") ||
+		strings.HasPrefix(title, "[ . ] Action Required")
 }

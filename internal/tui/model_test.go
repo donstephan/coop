@@ -13,6 +13,7 @@ import (
 	"github.com/charmbracelet/lipgloss"
 	"github.com/muesli/termenv"
 
+	"coop/internal/agent"
 	"coop/internal/hub"
 )
 
@@ -427,6 +428,8 @@ func TestModelBadge(t *testing.T) {
 		"claude-sonnet-5":           "s5",
 		"claude-haiku-4-5-20251001": "h4.5",
 		"something-new-7":           "something",
+		"gpt-6-luna":                "g6",
+		"gpt-5.6-terra":             "g5.6",
 		"":                          "",
 	}
 	for in, want := range cases {
@@ -549,21 +552,27 @@ func TestPollSkipsTranscriptsWhenColumnOff(t *testing.T) {
 	// isn't in play against a fakeTmux.
 	panes := testPanes()
 	panes[1].Claude = &hub.ClaudeState{SessionID: "abc", Status: "idle"}
+	panes[2].Claude = &hub.ClaudeState{SessionID: "def", Status: "idle"}
+	panes[2].Agent = agent.Codex
 	f := &fakeTmux{panes: panes}
 	m := New(f, []string{"claude"}, "roost", "cc", "", "claude", nil, nil, nil, 0)
-	asked := 0
+	asked, codexAsked := 0, 0
 	m.transcripts = func(sessionID, cwd string) (hub.TranscriptStats, bool) {
 		asked++
 		return hub.TranscriptStats{}, false
 	}
+	m.codexTranscripts = func(sessionID, cwd string) (hub.TranscriptStats, bool) {
+		codexAsked++
+		return hub.TranscriptStats{}, false
+	}
 	m = drive(t, m, m.poll())
-	if asked != 0 {
-		t.Fatalf("column off: %d transcript reads, want 0", asked)
+	if asked != 0 || codexAsked != 0 {
+		t.Fatalf("column off: %d claude and %d codex transcript reads, want 0", asked, codexAsked)
 	}
 	m.statCol = statColContext
 	m = drive(t, m, m.poll())
-	if asked == 0 {
-		t.Fatal("column on: transcripts should be read")
+	if asked != 1 || codexAsked != 1 {
+		t.Fatalf("column on: %d claude and %d codex transcript reads, want 1 each", asked, codexAsked)
 	}
 }
 
@@ -2743,5 +2752,229 @@ func TestDuplicateWithoutSessionIDRefuses(t *testing.T) {
 	}
 	if !strings.Contains(m.actionErr, "no session id") {
 		t.Errorf("actionErr = %q, want a no-session-id message", m.actionErr)
+	}
+}
+
+func TestCodexRowTag(t *testing.T) {
+	panes := []hub.Pane{
+		{Session: "alpha", ID: "%1", Title: "✳ fix the valve controller regression in sprocket-v2", Cmd: "claude", Path: "/repos/alpha-repo"},
+		{Session: "beta", ID: "%2", Title: "fix the valve controller regression in sprocket-v2", Cmd: "codex", Path: "/repos/alpha-repo", Agent: agent.Codex},
+	}
+	m := pollOnce(t, &fakeTmux{panes: panes})
+	rows := func(width int) (claude, codex string) {
+		m.width = width
+		for _, l := range strings.Split(m.viewNav(), "\n") {
+			if strings.Contains(l, "fix the valve") {
+				if strings.Contains(l, "codex") || claude != "" {
+					codex = l
+				} else {
+					claude = l
+				}
+			}
+		}
+		return
+	}
+	claude, codex := rows(navWidth)
+	if !strings.Contains(codex, "codex") || !strings.Contains(codex, "○") {
+		t.Errorf("codex row should carry the tag and a status glyph: %q", codex)
+	}
+	if strings.Contains(claude, "codex") {
+		t.Errorf("claude row must not carry a tag: %q", claude)
+	}
+	if lipgloss.Width(codex) > lipgloss.Width(claude) {
+		t.Errorf("codex row wider than claude row: %q vs %q", codex, claude)
+	}
+	if _, codex = rows(navWidth - 10); strings.Contains(codex, "codex") {
+		t.Errorf("narrow nav should drop the tag: %q", codex)
+	}
+}
+
+func TestCleanTitleCodex(t *testing.T) {
+	got := cleanTitle("[ ! ] Action Required | fix valve | sprocket-v2")
+	if want := "fix valve | sprocket-v2"; got != want {
+		t.Errorf("cleanTitle = %q, want %q", got, want)
+	}
+}
+
+func agentPicker(t *testing.T, f *fakeTmux, set agent.Set, repos []string) Model {
+	t.Helper()
+	m := newPicker(t, f, repos)
+	return m.WithAgents(set, func(_, cmd string) string { return cmd })
+}
+
+func pressKey(m Model, msg tea.KeyMsg) (Model, tea.Cmd) {
+	next, cmd := m.Update(msg)
+	return next.(Model), cmd
+}
+
+func TestPickerOneAgent(t *testing.T) {
+	f := &fakeTmux{panes: testPanes()}
+	m := agentPicker(t, f, agent.Set{Claude: "claude"}, []string{"/repos/gamma"})
+	m, _ = pressKey(m, keyRunes("n"))
+	m.height = 30
+	if v := m.viewPicker(m.pickerBody()); strings.Contains(v, "tab switches") || strings.Contains(v, "codex") {
+		t.Fatalf("one agent must show no provider line:\n%s", v)
+	}
+	m, _ = pressKey(m, tea.KeyMsg{Type: tea.KeyTab})
+	if m.pickedAgent() != agent.Claude {
+		t.Fatalf("tab changed the agent to %q", m.pickedAgent())
+	}
+	m, cmd := pressKey(m, tea.KeyMsg{Type: tea.KeyEnter})
+	drive(t, m, cmd)
+	if len(f.created) != 1 || f.created[0][2] != "claude" {
+		t.Fatalf("created = %v, want claude", f.created)
+	}
+
+	f = &fakeTmux{panes: testPanes()}
+	m = agentPicker(t, f, agent.Set{Codex: "codex"}, []string{"/repos/gamma"})
+	m, _ = pressKey(m, keyRunes("n"))
+	m.height = 30
+	if v := m.viewPicker(m.pickerBody()); strings.Contains(v, "tab switches") {
+		t.Fatalf("codex alone must show no provider line:\n%s", v)
+	}
+	m, cmd = pressKey(m, tea.KeyMsg{Type: tea.KeyEnter})
+	drive(t, m, cmd)
+	if len(f.created) != 1 || f.created[0][2] != "codex" {
+		t.Fatalf("created = %v, want codex", f.created)
+	}
+}
+
+func TestPickerChoosesAgent(t *testing.T) {
+	f := &fakeTmux{panes: testPanes(), activePane: "%7"}
+	m := agentPicker(t, f, agent.Set{Claude: "claude", Codex: "codex"}, []string{"/repos/gamma"})
+	m, _ = pressKey(m, keyRunes("n"))
+	m.height = 30
+	if v := m.viewPicker(m.pickerBody()); !strings.Contains(v, "[claude]  codex") {
+		t.Fatalf("want claude chosen:\n%s", v)
+	}
+	m, _ = pressKey(m, tea.KeyMsg{Type: tea.KeyTab})
+	if v := m.viewPicker(m.pickerBody()); !strings.Contains(v, "claude  [codex]") {
+		t.Fatalf("want codex chosen after tab:\n%s", v)
+	}
+	m, cmd := pressKey(m, tea.KeyMsg{Type: tea.KeyEnter})
+	m = drive(t, m, cmd)
+	if len(f.created) != 1 || f.created[0][2] != "codex" {
+		t.Fatalf("created = %v, want codex", f.created)
+	}
+	if got := f.paneOpts["%7/"+hub.AgentMarker]; got != "codex" {
+		t.Fatalf("%s = %q, want codex", hub.AgentMarker, got)
+	}
+	m, _ = pressKey(m, keyRunes("n"))
+	m.height = 30
+	if v := m.viewPicker(m.pickerBody()); !strings.Contains(v, "claude  [codex]") {
+		t.Fatalf("choice must survive reopening:\n%s", v)
+	}
+}
+
+func TestPickerAgentAfterAddRepo(t *testing.T) {
+	f := &fakeTmux{panes: testPanes()}
+	m := agentPicker(t, f, agent.Set{Claude: "claude", Codex: "codex"}, nil)
+	m.addRepo = func(string) (string, error) { return "/repos/sprocket-v2", nil }
+	m, _ = pressKey(m, keyRunes("n"))
+	m, _ = pressKey(m, tea.KeyMsg{Type: tea.KeyTab})
+	m, _ = pressKey(m, tea.KeyMsg{Type: tea.KeyEnter}) // the add row
+	m, _ = pressKey(m, keyRunes("/repos/sprocket-v2"))
+	m, cmd := pressKey(m, tea.KeyMsg{Type: tea.KeyEnter})
+	m, cmd = driveCmd(t, m, cmd) // addRepoCmd → repoAddedMsg
+	drive(t, m, cmd)
+	if len(f.created) != 1 || f.created[0][2] != "codex" {
+		t.Fatalf("created = %v, want codex", f.created)
+	}
+}
+
+func TestPickerClickWithAgentLine(t *testing.T) {
+	f := &fakeTmux{panes: testPanes()}
+	var repos []string
+	for _, n := range []string{"aa", "bb", "cc", "dd", "ee", "ff", "gg", "hh"} {
+		repos = append(repos, "/repos/"+n)
+	}
+	m := agentPicker(t, f, agent.Set{Claude: "claude", Codex: "codex"}, repos)
+	m, _ = pressKey(m, keyRunes("n"))
+	m.height = 14
+	click := func(y int) tea.MouseMsg {
+		return tea.MouseMsg{X: 2, Y: y, Action: tea.MouseActionPress, Button: tea.MouseButtonLeft}
+	}
+	lines := strings.Split(m.viewPicker(m.pickerBody()), "\n")
+	row := func(text string) int {
+		for i, l := range lines {
+			if strings.TrimSpace(strings.TrimPrefix(l, "▸ ")) == text {
+				return i + 1 // the frame's top border
+			}
+		}
+		return -1
+	}
+	seen := 0
+	for i, r := range repos {
+		name := strings.TrimPrefix(r, "/repos/")
+		y := row(name)
+		if y < 0 {
+			continue
+		}
+		seen++
+		next, _ := m.Update(click(y))
+		if got := next.(Model).repoIdx; got != i {
+			t.Fatalf("clicking %s selected %d, want %d", name, got, i)
+		}
+	}
+	if seen == 0 || seen == len(repos) {
+		t.Fatalf("want a scrolled list, %d of %d repos drawn", seen, len(repos))
+	}
+	next, _ := m.Update(click(row("+ add new repo")))
+	if got := next.(Model).repoIdx; got != len(repos) {
+		t.Fatalf("clicking the add row selected %d, want %d", got, len(repos))
+	}
+}
+
+func TestNewNoAgent(t *testing.T) {
+	f := &fakeTmux{panes: testPanes()}
+	m := agentPicker(t, f, agent.Set{}, []string{"/repos/gamma"})
+	m, _ = pressKey(m, keyRunes("n"))
+	if m.picking {
+		t.Fatal("picker opened with no agent installed")
+	}
+	if m.actionErr != "neither claude nor codex is on PATH" {
+		t.Fatalf("actionErr = %q", m.actionErr)
+	}
+}
+
+func TestDuplicateCodex(t *testing.T) {
+	panes := []hub.Pane{
+		{Session: "roost", ID: "%9", Cmd: "coop", Hub: true},
+		{Session: "alpha", ID: "%1", Cmd: "codex", Path: "/repos/alpha-repo",
+			Agent: agent.Codex, Claude: &hub.ClaudeState{Status: "idle", SessionID: "s1"}},
+	}
+	f := &fakeTmux{panes: panes, activePane: "%5"}
+	m := agentPicker(t, f, agent.Set{Claude: "claude", Codex: "codex"}, nil)
+	m.selectedID = "%1"
+	m.panes = panes
+	m, cmd := pressKey(m, keyRunes("d"))
+	drive(t, m, cmd)
+	if len(f.created) != 1 || f.created[0][2] != "codex fork 's1'" {
+		t.Fatalf("created = %v, want codex fork 's1'", f.created)
+	}
+	if got := f.paneOpts["%5/"+hub.AgentMarker]; got != "codex" {
+		t.Fatalf("%s = %q, want codex", hub.AgentMarker, got)
+	}
+
+	f = &fakeTmux{panes: panes}
+	m = agentPicker(t, f, agent.Set{Claude: "claude"}, nil)
+	m.selectedID = "%1"
+	m.panes = panes
+	m, cmd = pressKey(m, keyRunes("d"))
+	if m.actionErr != "codex is not on PATH" || cmd != nil || len(f.created) != 0 {
+		t.Fatalf("actionErr=%q cmd=%v created=%v", m.actionErr, cmd != nil, f.created)
+	}
+}
+
+func TestDuplicateClaudeNotInstalled(t *testing.T) {
+	panes := testPanes()
+	panes[1].Claude = &hub.ClaudeState{Status: "idle", SessionID: "s1"}
+	f := &fakeTmux{panes: panes}
+	m := agentPicker(t, f, agent.Set{Codex: "codex"}, nil)
+	m.selectedID = "%1"
+	m.panes = panes
+	m, cmd := pressKey(m, keyRunes("d"))
+	if m.actionErr != "claude is not on PATH" || cmd != nil || len(f.created) != 0 {
+		t.Fatalf("actionErr=%q cmd=%v created=%v", m.actionErr, cmd != nil, f.created)
 	}
 }

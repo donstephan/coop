@@ -51,15 +51,23 @@ const maxSlug = 80
 func Root(repo string) string { return filepath.Join(repo, ".coop", "work") }
 
 // RepoRoot walks up from dir to the nearest ancestor holding a .git entry. A
-// file counts as well as a directory, since a linked checkout has a file.
+// file counts as well as a directory, since a linked checkout has a file. A
+// directory with no HEAD doesn't, as it doesn't for git: Codex's sandbox
+// leaves empty ones behind, and one in /tmp would claim everything there.
 func RepoRoot(dir string) (string, error) {
 	abs, err := filepath.Abs(dir)
 	if err != nil {
 		return "", err
 	}
 	for d := abs; ; {
-		if _, err := os.Lstat(filepath.Join(d, ".git")); err == nil {
-			return d, nil
+		git := filepath.Join(d, ".git")
+		if st, err := os.Lstat(git); err == nil {
+			if !st.IsDir() {
+				return d, nil
+			}
+			if _, err := os.Lstat(filepath.Join(git, "HEAD")); err == nil {
+				return d, nil
+			}
 		}
 		parent := filepath.Dir(d)
 		if parent == d {

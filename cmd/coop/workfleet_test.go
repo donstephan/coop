@@ -8,6 +8,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"coop/internal/agent"
 )
 
 func TestCLILauncherPaths(t *testing.T) {
@@ -54,12 +56,12 @@ func TestFleetLaunchOptionsIgnoreEnv(t *testing.T) {
 	t.Setenv("COOP_HOOKS", "0")
 	t.Setenv("COOP_PLUGIN", "0")
 
-	opts := realFleetLaunchOptions()
-	if opts.ClaudeCmd != "claude" {
-		t.Fatalf("ClaudeCmd = %q, want claude", opts.ClaudeCmd)
+	opts := realFleetLaunchOptions(agent.Claude)
+	if opts.Cmd != "claude" {
+		t.Fatalf("Cmd = %q, want claude", opts.Cmd)
 	}
 	repo := "/home/user/sprocket-v2"
-	cmd := opts.Wrap(repo, opts.ClaudeCmd)
+	cmd := opts.Wrap(repo, opts.Cmd)
 	state := filepath.Join(home, ".local/state/coop")
 	toolbox := filepath.Join(state, "toolbox", "sprocket-v2-"+slugHash(repo))
 	for _, want := range []string{
@@ -70,6 +72,17 @@ func TestFleetLaunchOptionsIgnoreEnv(t *testing.T) {
 		if !strings.Contains(cmd, want) {
 			t.Errorf("command lacks %q:\n%s", want, cmd)
 		}
+	}
+	t.Setenv("COOP_CODEX_CMD", "/tmp/not-codex")
+	cx := realFleetLaunchOptions(agent.Codex)
+	if cx.Agent != agent.Codex || cx.Cmd != "codex" {
+		t.Fatalf("codex options = %+v, want Cmd codex", cx)
+	}
+	if cc := cx.Wrap(repo, cx.Cmd); strings.Contains(cc, "not-codex") || !strings.Contains(cc, "codex --no-daemon") {
+		t.Errorf("codex command = %q", cc)
+	}
+	if es, _ := os.ReadDir(filepath.Join(home, ".agents", "skills")); len(es) == 0 {
+		t.Errorf("no codex skills linked under %s", home)
 	}
 	if len(spawned) != 4 || strings.Join(spawned[1:], " ") != "tools prepare "+repo {
 		t.Errorf("prepare spawned with %q", spawned)

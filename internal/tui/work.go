@@ -11,6 +11,7 @@ import (
 	"github.com/charmbracelet/lipgloss"
 	ansitrunc "github.com/muesli/reflow/truncate"
 
+	"coop/internal/agent"
 	"coop/internal/fleet"
 	"coop/internal/hub"
 	"coop/internal/work"
@@ -306,7 +307,7 @@ func (m Model) handleWorkKey(msg tea.KeyMsg) (Model, tea.Cmd, bool) {
 			return m, nil, true
 		}
 		b, _ := m.selBoard()
-		next, cmd := m.launchCard(c, b.Repo, false)
+		next, cmd := m.launchCard(c, b.Repo, false, "")
 		return next, cmd, true
 	case "D":
 		if c, ok := m.selCard(); ok {
@@ -430,6 +431,18 @@ func (m Model) launchQuestion() string {
 	return short + " waits on " + after + " — launch anyway?"
 }
 
+// agentQuestion is the confirm a card launch asks when both agents are
+// installed.
+func (m Model) agentQuestion() string {
+	return "start with claude or codex?"
+}
+
+// agentKeys are the hints beside agentQuestion; enter names the
+// remembered choice.
+func (m Model) agentKeys() []string {
+	return []string{"c claude", "x codex", "enter " + string(m.pickedAgent()), "esc cancel"}
+}
+
 // launchWindow is how many ticks a launched card refuses a second
 // launch while its session has yet to appear. Bounded, because a session
 // that exits before the first poll never appears and would otherwise
@@ -441,7 +454,7 @@ const launchWindow = 10
 // second session on a card — a launch still starting has no tag to find
 // yet, so the card just launched refuses for launchWindow ticks; every
 // other card launches.
-func (m Model) launchCard(c work.Card, repo string, confirmed bool) (Model, tea.Cmd) {
+func (m Model) launchCard(c work.Card, repo string, confirmed bool, kind agent.Kind) (Model, tea.Cmd) {
 	short := work.ShortSlug(c.Slug)
 	if m.launchSlug == c.Slug && m.launchRepo == repo && m.ticks-m.launchTick < launchWindow {
 		m.actionErr = "a session is still starting"
@@ -459,17 +472,31 @@ func (m Model) launchCard(c work.Card, repo string, confirmed bool) (Model, tea.
 		m.actionErr = short + " is in review — waiting on your commit and /coop:ledger close"
 		return m, nil
 	}
-	prompt := fleet.Prompt(c.Stage, c.Slug)
-	if prompt == "" {
+	if fleet.StepOf(c.Stage) == "" {
 		return m, nil
 	}
+	if kind == "" {
+		switch ks := m.agents.Kinds(); len(ks) {
+		case 0:
+			m.actionErr = "neither claude nor codex is on PATH"
+			return m, nil
+		case 1:
+			kind = ks[0]
+		default:
+			// Asked last, so a card that cannot launch never asks, and a
+			// parked one is unparked only once a provider is chosen.
+			m.confirmAgent, m.confirmAgentRepo = c.Slug, repo
+			return m, nil
+		}
+	}
+	prompt := fleet.Prompt(kind, c.Stage, c.Slug)
 	name := fleet.SessionName(m.sessionNames(), repo, c.Slug)
 	m.pendingSession = name
 	m.launchRepo, m.launchSlug, m.launchTick = repo, c.Slug, m.ticks
 	m.workMode = false
 	// The pollMsg after createdMsg re-pins the nav to its session width.
 	m.repin = true
-	cmd := m.newSessionCmd(name, repo, hub.PromptCommand(m.claudeCmd, prompt), c.Slug, fleet.StepOf(c.Stage))
+	cmd := m.newSessionCmd(kind, name, repo, hub.PromptCommand(m.agents.Command(kind), prompt), c.Slug, fleet.StepOf(c.Stage))
 	if c.Parked && m.work != nil && m.work.Unpark != nil {
 		// Unparked on the way so a card being worked on is back in the
 		// counts. Best-effort: a failure leaves it parked, which the board

@@ -1,10 +1,18 @@
 package main
 
 import (
+	"bytes"
+	"encoding/json"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
+	"coop/internal/agent"
 	"coop/internal/hub"
+	"coop/internal/toolbox"
 )
 
 // A launched session carries --settings and --plugin-dir and no
@@ -107,5 +115,149 @@ func TestLauncherAppendsAfterBase(t *testing.T) {
 		if got := l.command("/home/user/sprocket-v2", base); !strings.HasPrefix(got, base+" --settings") {
 			t.Errorf("base command is not the prefix: %q", got)
 		}
+	}
+}
+
+func TestLauncherCodex(t *testing.T) {
+	var granted []string
+	list := `{"grants":["go test"],"repo":"it's"}`
+	l := launcher{
+		hooks: true, exe: "/home/user/bin/coop",
+		globalSettings: "/state/hooks-settings.json", pluginDir: "/state/plugin",
+		toolboxCmd:  func(_, cmd string) string { return "env PATH='/shims':\"$PATH\" " + cmd },
+		codexGrants: func(repo string) string { granted = append(granted, repo); return list },
+	}
+	got := l.codex("/home/user/sprocket-v2", "codex 'hi'")
+	want := `env PATH='/shims':"$PATH" env COOP_AGENT=codex COOP_CODEX_GRANTS='{"grants":["go test"],"repo":"it'\''s"}' codex 'hi' --no-daemon -c allow_login_shell=false` + hub.CodexHookFlags("/home/user/bin/coop")
+	if got != want {
+		t.Errorf("got  %s\nwant %s", got, want)
+	}
+	if !slices.Equal(granted, []string{"/home/user/sprocket-v2"}) {
+		t.Errorf("grants read for %v", granted)
+	}
+
+	list = ""
+	if got := l.codex("/home/user/sprocket-v2", "codex"); strings.Contains(got, agent.GrantsEnv) {
+		t.Errorf("no grants should leave the variable out: %s", got)
+	}
+}
+
+func TestLauncherCodexBare(t *testing.T) {
+	called := false
+	grants := func(string) string { called = true; return "list" }
+	l := launcher{codexGrants: grants}
+	got := l.codex("/home/user/sprocket-v2", "codex")
+	if want := "env COOP_AGENT=codex codex --no-daemon -c allow_login_shell=false"; got != want {
+		t.Errorf("got %q, want %q", got, want)
+	}
+	if called {
+		t.Error("grants read with hooks off")
+	}
+	l.hooks, l.exe = true, "/home/user/bin/coop"
+	if got := l.codex("/home/user/sprocket-v2", "codex"); called || strings.Contains(got, agent.GrantsEnv) {
+		t.Errorf("no toolbox should carry no grants: %s", got)
+	}
+}
+
+// tmux rejects a command of around 16 KB, so a grants value too long to carry
+// is left out and the session starts, asking for those commands.
+func TestLauncherCodexLeavesOutHugeGrants(t *testing.T) {
+	l := launcher{hooks: true, exe: "/home/user/bin/coop", toolboxCmd: func(_, cmd string) string { return cmd }}
+	for _, c := range []struct {
+		name string
+		size int
+		want bool
+	}{{"fits", 4 << 10, true}, {"at the limit", maxGrantsEnv - 2, true}, {"over", maxGrantsEnv, false}, {"huge", 40 << 10, false}} {
+		g := strings.Repeat("a", c.size)
+		l.codexGrants = func(string) string { return g }
+		got := l.codex("/home/user/sprocket-v2", "codex")
+		if has := strings.Contains(got, agent.GrantsEnv); has != c.want {
+			t.Errorf("%s: carries grants = %v, want %v", c.name, has, c.want)
+		}
+		if !strings.Contains(got, "--no-daemon") || !strings.Contains(got, "hook codex") {
+			t.Errorf("%s: command lost its flags", c.name)
+		}
+	}
+	// Quoting grows the value: apostrophes just under the limit tip it over.
+	g := strings.Repeat("'", maxGrantsEnv/3)
+	l.codexGrants = func(string) string { return g }
+	if got := l.codex("/home/user/sprocket-v2", "codex"); strings.Contains(got, agent.GrantsEnv) {
+		t.Errorf("a value that quotes to %d bytes was carried", len(shellQuote(g)))
+	}
+}
+
+// The whole path with nothing seamed: the launch command for an awkward repo
+// path, run by sh, hands a stub standing in for codex its grants; the real
+// checks approve a granted command from them and refuse it once the repo's
+// toolbox.json changes.
+func TestCodexLaunchToHookEndToEnd(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	if !strings.HasPrefix(toolbox.StateRoot(), home) {
+		t.Skip("home comes from the password database here, not HOME")
+	}
+	repo := filepath.Join(t.TempDir(), "it's a repo")
+	if err := os.MkdirAll(filepath.Join(repo, ".coop"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	cfg := filepath.Join(repo, ".coop", "toolbox.json")
+	if err := os.WriteFile(cfg, []byte(`{"commands":{"go":{"allow":["test"]}}}`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	shimDir := toolbox.ShimDir(repo)
+	if err := os.MkdirAll(shimDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(shimDir, "go"), []byte("#!/bin/sh\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	stub := filepath.Join(t.TempDir(), "codex")
+	if err := os.WriteFile(stub, []byte("#!/bin/sh\nprintf '%s\\n%s\\n' \"$COOP_CODEX_GRANTS\" \"$PATH\"\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+
+	l := launcher{
+		hooks: true, exe: "/home/user/bin/coop",
+		toolboxCmd:  func(_, cmd string) string { return "env PATH=" + shellQuote(shimDir) + `:"$PATH" ` + cmd },
+		codexGrants: func(repo string) string { return toolbox.CodexGrantsEnv(home, repo) },
+	}
+	out, err := exec.Command("sh", "-c", l.codex(repo, shellQuote(stub))).Output()
+	if err != nil {
+		t.Fatalf("launch command: %v", err)
+	}
+	lines := strings.Split(strings.TrimSuffix(string(out), "\n"), "\n")
+	if len(lines) != 2 || lines[0] == "" {
+		t.Fatalf("stub printed %q, want the grants then PATH", out)
+	}
+	env := map[string]string{"PATH": lines[1], agent.GrantsEnv: lines[0]}
+
+	approved := func() bool {
+		in, _ := json.Marshal(map[string]any{
+			"hook_event_name": "PermissionRequest", "tool_name": "Bash",
+			"tool_input": map[string]string{"command": "go test ./..."},
+		})
+		var got bytes.Buffer
+		runHookCLI([]string{"hook", "codex"}, bytes.NewReader(in), &got, func(k string) string { return env[k] })
+		return got.Len() > 0
+	}
+	if !approved() {
+		t.Fatalf("go test ./... was not approved from grants %s", env[agent.GrantsEnv])
+	}
+	// The grant is still in the list, but the name no longer resolves to a shim.
+	shim := filepath.Join(shimDir, "go")
+	if err := os.Rename(shim, shim+".gone"); err != nil {
+		t.Fatal(err)
+	}
+	if approved() {
+		t.Error("go test ./... was approved with no shim to resolve to")
+	}
+	if err := os.Rename(shim+".gone", shim); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(cfg, []byte(`{"commands":{"go":{"allow":["test"]}},"mounts":["~:rw"]}`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if approved() {
+		t.Error("go test ./... was approved after toolbox.json changed")
 	}
 }

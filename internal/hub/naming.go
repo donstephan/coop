@@ -43,6 +43,13 @@ func ForkCommand(claudeCmd, sessionID string) string {
 	return claudeCmd + " --resume " + shellQuote(sessionID) + " --fork-session"
 }
 
+// CodexForkCommand is codexCmd forking sessionID into a new conversation.
+// The id is read back from a pane option any process on the socket can
+// set, so it is quoted.
+func CodexForkCommand(codexCmd, sessionID string) string {
+	return codexCmd + " fork " + shellQuote(sessionID)
+}
+
 // shellQuote single-quotes s for the shell tmux new-session hands the
 // command to, embedded quotes handled by closing the quote, emitting
 // an escaped quote, and reopening.

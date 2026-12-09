@@ -10,7 +10,7 @@ import (
 func boardRepo(t *testing.T, name string) string {
 	t.Helper()
 	r := filepath.Join(t.TempDir(), name)
-	if err := os.MkdirAll(filepath.Join(r, ".git"), 0o755); err != nil {
+	if err := os.MkdirAll(filepath.Join(r, ".git", "HEAD"), 0o755); err != nil {
 		t.Fatal(err)
 	}
 	return r
@@ -63,7 +63,7 @@ func TestBoardsSortsRepos(t *testing.T) {
 	base := t.TempDir()
 	mk := func(name string, inbox int) string {
 		r := filepath.Join(base, name)
-		os.MkdirAll(filepath.Join(r, ".git"), 0o755)
+		os.MkdirAll(filepath.Join(r, ".git", "HEAD"), 0o755)
 		for i := 0; i < inbox; i++ {
 			boardCard(t, r, "card"+string(rune('a'+i)))
 		}

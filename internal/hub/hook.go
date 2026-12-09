@@ -16,6 +16,13 @@ type HookPayload struct {
 	CWD              string `json:"cwd"`
 	Source           string `json:"source"`
 	NotificationType string `json:"notification_type"`
+	ToolName         string `json:"tool_name"`
+	// ToolInput is left undecoded: its shape is the tool's own, and one
+	// coop does not expect must not cost the whole event.
+	ToolInput json.RawMessage `json:"tool_input"`
+	// AgentID is present on every hook a subagent fires and on none the
+	// main thread fires, in both Claude Code and Codex.
+	AgentID string `json:"agent_id"`
 }
 
 // ParseHookPayload decodes one hook invocation's stdin. false for
@@ -52,7 +59,8 @@ func hookAction(p HookPayload) (status string, identity, clear bool) {
 		case "idle_prompt":
 			status = "idle"
 		}
-	case "Stop":
+	case "Stop", "Interrupt":
+		// Interrupt is Codex's: esc mid-turn fires nothing else there.
 		status = "idle"
 	case "SessionEnd":
 		clear = true
@@ -63,7 +71,7 @@ func hookAction(p HookPayload) (status string, identity, clear bool) {
 // claudeMarkers is every option ApplyHook manages, for SessionEnd.
 var claudeMarkers = []string{
 	ClaudeStatusMarker, ClaudeSinceMarker, ClaudeSessionMarker, ClaudeCWDMarker,
-	FinishedMarker,
+	FinishedMarker, SubagentPriorMarker,
 }
 
 // clearsFinished is whether an event means the human is back in the

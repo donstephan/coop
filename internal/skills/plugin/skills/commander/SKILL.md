@@ -35,7 +35,8 @@ plain command.
 - `coop work status` — the round with every card already classified, read
   fresh each time. Tab-separated lines: `round`, then limit, in flight and
   free; one numbered line per round entry (position, disposition, slug, the
-  step it was approved for, the card's stage with its progress, and for a
+  step it was approved for (`sdd codex` when the round names Codex for
+  it, otherwise the step alone), the card's stage with its progress, and for a
   card with a session its name, status and age; a `blocked` line ends
   `after <slug>`); `unreadable` for a `round.md` line it could not parse;
   `session` for this repo's sessions that carry no round card; `offer` for
@@ -71,7 +72,7 @@ plain command.
   Start.
 - `coop work claims` — every run holding files: its slug and date, then its
   manifest paths indented.
-- `coop work launch <slug>` — starts a session on the card's next step
+- `coop work launch <slug> [--agent claude|codex]` — starts a session on the card's next step
   (inbox → `/coop:brainstorm`, specced → `/coop:plan`, planned or
   implementing → `/coop:sdd`) and prints its name. When a session is
   already open on the card it refuses (`<slug> is running in <session>` on
@@ -81,7 +82,10 @@ plain command.
   advances in that session or after your partner closes it. It also
   refuses when the card is waiting, parked, in review or done, and when
   the plan it would run declares a file another run holds (`<slug>
-  overlaps <other slug>: <path>`).
+  overlaps <other slug>: <path>`). Pass `--agent codex` exactly when
+  `status` shows `codex` in the card's step column, and no flag
+  otherwise. If it refuses with `codex is not on PATH`, report that and
+  do not launch the card on Claude instead.
 - `coop work watch` — blocks until a slot frees or a card becomes
   launchable into a free slot, then prints one line per trigger and exits (see
   Waking). Only one runs per repo: if one is already live, it prints
@@ -102,6 +106,10 @@ limit: 3
 2. <slug> plan
 3. <slug> brainstorm
 ```
+
+A line may end in `codex` or `claude` to name the agent that runs it
+(`2. <slug> sdd codex`). Propose Claude, by leaving it off, unless your
+partner says otherwise.
 
 The step is what the card's stage was when your partner approved it:
 `brainstorm` for inbox, `plan` for specced, `sdd` for planned. A card
@@ -182,7 +190,8 @@ with a **Wake** from step 2.
    a watch is already live — leave it be and carry on.
 2. Run `coop work status`. `no round` → say there is no round and stop.
 3. Launch the `ready` entries in round order with `coop work launch
-   <slug>`, one at a time, until `free` is used up. If `launch` refuses
+   <slug>`, one at a time, until `free` is used up. A card whose step
+   column names codex needs `--agent codex`. If `launch` refuses
    with `overlaps`, skip the card and say which run holds which file; it
    is tried again each wake, though a run outside the round finishing
    does not itself wake you. If `launch` refuses with `is running in <session>`, report "your turn: <card> has a

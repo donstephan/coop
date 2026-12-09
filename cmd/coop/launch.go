@@ -2,6 +2,9 @@
 package main
 
 import (
+	"strings"
+
+	"coop/internal/agent"
 	"coop/internal/hub"
 	"coop/internal/skills"
 )
@@ -36,6 +39,9 @@ type launcher struct {
 	// settingsFor writes the per-repo settings file and returns its path,
 	// "" to fall back to globalSettings. Indirected for tests.
 	settingsFor func(repo, exe string) string
+	// codexGrants is the agent.GrantsEnv value for a Codex session on
+	// repo, "" for none to carry. nil is fine: it launches without.
+	codexGrants func(repo string) string
 }
 
 // command wraps base for a session on repo dir.
@@ -63,4 +69,41 @@ func (l launcher) command(dir, base string) string {
 		cmd = l.toolboxCmd(dir, cmd)
 	}
 	return cmd
+}
+
+// maxGrantsEnv caps the quoted COOP_CODEX_GRANTS value in a launch command.
+const maxGrantsEnv = 8 << 10
+
+// codex wraps base, a Codex command, for a session on repo dir.
+//
+// Like command, flags append after base. No flag is per repo or per
+// session: the hook flags name only the binary, so every launch of one
+// coop carries the same ones and Codex's hook trust is asked once. What is
+// per repo, the pre-approved commands, rides in the environment instead,
+// and only where a toolbox gives them shims. The toolbox prefixes last so
+// its PATH reaches the whole command, env included.
+func (l launcher) codex(dir, base string) string {
+	cmd := base + " --no-daemon -c allow_login_shell=false"
+	env := "env " + agent.Env + "=" + string(agent.Codex) + " "
+	if l.hooks && l.exe != "" {
+		cmd += hub.CodexHookFlags(l.exe)
+		if l.toolboxCmd != nil && l.codexGrants != nil {
+			// tmux rejects a command of around 16 KB, so a huge list is
+			// left out and those commands ask instead.
+			if g := l.codexGrants(dir); g != "" && len(shellQuote(g)) <= maxGrantsEnv {
+				env += agent.GrantsEnv + "=" + shellQuote(g) + " "
+			}
+		}
+	}
+	cmd = env + cmd
+	if l.toolboxCmd != nil {
+		cmd = l.toolboxCmd(dir, cmd)
+	}
+	return cmd
+}
+
+// shellQuote wraps s in single quotes for the shell tmux runs the command
+// under.
+func shellQuote(s string) string {
+	return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'"
 }

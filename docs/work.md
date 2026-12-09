@@ -130,9 +130,9 @@ checkout). Outside any repo it says so and creates nothing.
 | `coop work ledger add --files a,b [--slug S] "<summary>"` | Append one entry to `open.md`, stamped with the current time, and print it. Paths are repo-relative; a `\|`, a newline or a control character in any field is an error, as is a `--slug` naming no card. |
 | `coop work ledger ls` | The open entries, numbered from 1, oldest first. |
 | `coop work ledger close --subject S <n>...` | Move the numbered entries to `closed.md`, each followed by `  ↳ S`, and rewrite `open.md` without them. Prints the closed lines, then `finished: <slug>` for each card no entry still open carries. One bad number and nothing is written. |
-| `coop work launch <slug>` | Start a session on the card's next step, exactly as the board's `enter` does ([Launching from a card](#launching-from-a-card)), and print its name. Refused, `coop work: <slug> is running in <session>`, while any session in this repo is open on the card, whatever its status or step, except a session that is idle and marked finished (`coop work finished`): the session says its skill ran to the end, which plain idle never proves (a brainstorm writes `spec.md` before you approve it, and an idle sdd may be a question asked in chat), so any other card with a session open advances in that session or after you close it. Also refused for a waiting, parked, review or done card — the board's "launch anyway?" has no CLI form — and, `coop work: <slug> overlaps <other slug>: <path>`, when the plan an sdd launch would run declares a file in its `**Files:**` blocks that another run's manifest holds; a plan with no such blocks is checked against nothing. It finds the tmux server the way `coop hook` does, by the socket named in `$TMUX` (`coop` outside tmux). Nothing is written — plugin, settings — until every refusal check has passed, so a refused launch writes nothing. |
+| `coop work launch <slug> [--agent claude\|codex]` | Start a session on the card's next step, exactly as the board's `enter` does ([Launching from a card](#launching-from-a-card)), and print its name. `--agent` names the provider; without it, Claude, or Codex when that is the only one installed, and naming one that is not on `PATH` is an error, not a fallback. Refused, `coop work: <slug> is running in <session>`, while any session in this repo is open on the card, whatever its status or step, except a session that is idle and marked finished (`coop work finished`): the session says its skill ran to the end, which plain idle never proves (a brainstorm writes `spec.md` before you approve it, and an idle sdd may be a question asked in chat), so any other card with a session open advances in that session or after you close it. Also refused for a waiting, parked, review or done card — the board's "launch anyway?" has no CLI form — and, `coop work: <slug> overlaps <other slug>: <path>`, when the plan an sdd launch would run declares a file in its `**Files:**` blocks that another run's manifest holds; a plan with no such blocks is checked against nothing. It finds the tmux server the way `coop hook` does, by the socket named in `$TMUX` (`coop` outside tmux). Nothing is written — plugin, settings — until every refusal check has passed, so a refused launch writes nothing. |
 | `coop work sessions` | One line per session of this repo on coop's socket (its start directory is in this repo; sessions in other repos and hubs are left out): name, card slug (`-` for none), step the session was launched for (`brainstorm`, `plan`, `sdd`; `-` for none), `busy`, `waiting` or `idle`, and age (`12m`, `3h`), tab-separated. `done` reads `idle` — nothing is running either way — and nothing here marks a session seen or writes anything. |
-| `coop work status` | The round with every card classified, read fresh: a `round` line (limit, in flight, free), one numbered line per round entry (disposition, slug, approved step, stage with progress, its session's name, status and age, `after <slug>` for a blocked card), `unreadable` for a `round.md` line it could not parse, `session` for this repo's sessions on no round card, and `offer` for open specced or planned cards outside the round that are neither waiting nor parked. Dispositions: `running` and `stopped` hold a slot; `plan-review`, `review`, `done`, `finished`, `ready`, `blocked`, `parked` and `missing` do not. No `round.md` prints `no round`. Takes no operands, launches nothing, writes nothing and does not create `.coop/commander/`. |
+| `coop work status` | The round with every card classified, read fresh: a `round` line (limit, in flight, free), one numbered line per round entry (disposition, slug, approved step, stage with progress, its session's name, status and age, `after <slug>` for a blocked card), `unreadable` for a `round.md` line it could not parse, `session` for this repo's sessions on no round card, and `offer` for open specced or planned cards outside the round that are neither waiting nor parked. Dispositions: `running` and `stopped` hold a slot; `plan-review`, `review`, `done`, `finished`, `ready`, `blocked`, `parked` and `missing` do not. No `round.md` prints `no round`. A round line that names a provider (see [Codex](#codex)) shows it after the step. Takes no operands, launches nothing, writes nothing and does not create `.coop/commander/`. |
 | `coop work watch [--timeout D]` | Block, polling once a second, classifying the round as `status` does, and exit 0 only when a slot is free and a round card stopped holding a slot, became `ready`, or the limit was raised. It prints one line per trigger: `<disposition> <slug>`, or `limit <old> <new>`. A session going idle on you or resuming, a conversation in a plan session (`plan-review` and back), and anything outside the round wake nothing. After `D` (default `4h`: the heartbeat is what recovers a lost watch, so a short timeout would only be a second idle wake) it prints `timeout`; with no `round.md` it prints `no round` and exits at once. Only this repo's sessions are watched. One watch runs per repo: it creates `.coop/commander/` as `round` does and holds a lock file in it for its lifetime, and a second one prints `running` and exits 0 at once. |
 | `coop work round` | Create the self-ignoring `.coop/commander/` if needed (with its `.gitignore`, and a `commander/` line in `.coop/.dockerignore`); print it. |
 | `coop work approve <slug>` | Record that you approved the card's plan — `/coop:plan` runs it on your yes, just before `coop work finished`. It writes an empty `approved` file in the card's `run/`, so it is machine-local like the run it releases, and it lapses if `plan.md` is edited afterwards. Refused for a card that is not planned. The commander reads it as the release for `/coop:sdd` once the plan's session is gone. |
@@ -249,6 +249,10 @@ compaction; it is rewritten only when you approve or edit a round. Which
 card is at which step is never stored — every wake reads `coop work
 status`, which works it out again from the cards' stages and the sessions
 tagged with them.
+
+A round line is `<slug> <step>`, and may end with a third word, `claude` or
+`codex`, to run that step on that provider; without one the commander uses
+the default (Claude unless you say otherwise).
 
 From then on it fills free slots in order with `coop work launch`, skipping
 a card whose plan names a file another run has claimed. It wakes on
@@ -376,16 +380,22 @@ committed. `park` prompts because it too takes a card out of every session's
 view — a session that found a card inconvenient must not be able to shelve it
 unasked. `unpark` only brings one back, so it is granted.
 
+On Codex the prompt needs help. Those three only write files in the repo, so
+inside Codex's sandbox they would run with no request at all. In a Codex
+session they refuse there, saying to run them again with escalated
+permissions, and that request is the dialog you see. It guards against a
+slip, not against a session set on getting round it.
+
 **`launch` is granted too, and that one is a decision.** Picking up the next
 card unattended is the commander's whole point, so `launch` cannot stop to
-ask. What bounds it is what it can run: a fixed command — `claude` with the
-next `/coop:*` step — on a card that already exists in the repo, never a
+ask. What bounds it is what it can run: a fixed command — plain `claude`, or plain `codex` when asked for with `--agent`, with the
+next step — on a card that already exists in the repo, never a
 second session on a card that has one open. `sessions` and a refused launch write nothing; `round` and
 `watch` create the self-ignoring `.coop/commander/` (with its `.gitignore`,
 and a `commander/` line in `.coop/.dockerignore`), and `watch` a lock file in
 it. Because `launch` runs
 unprompted, nothing the calling session controls may choose what it starts:
-it ignores `COOP_CLAUDE_CMD`, `COOP_HOOKS`, `COOP_PLUGIN`, `COOP_CONFIG`,
+it ignores `COOP_CLAUDE_CMD`, `COOP_CODEX_CMD`, `COOP_HOOKS`, `COOP_PLUGIN`, `COOP_CONFIG`,
 `COOP_SOCKET`, `HOME` and `XDG_STATE_HOME`, and resolves the plugin,
 settings, toolbox state and `config.json` under your home from the password
 database — a committed `env` block in a repo's `.claude/settings.json`
@@ -394,7 +404,7 @@ cloned repo pick what the next session runs. Two costs follow:
 
 - A hub started with a non-default `-claude-cmd`, or with
   `XDG_STATE_HOME` set, is **not mirrored** by sessions `coop work launch`
-  starts: they run plain `claude`, with plugin, settings and shims under
+  starts: they run plain `claude` (or `codex`), with plugin, settings and shims under
   `~/.local/state/coop`.
 - The board's `enter` and a `coop work launch` on the same card can
   **race**: the card's tag is set just after the session is created, so two
@@ -408,6 +418,35 @@ written, and a call buried in a larger one is not guaranteed to match it.
 Sessions you start outside coop get none of these grants (and none of the
 skills, below); `coop work` still works there, it just asks. So does a session
 launched with `-hooks=false`, which gets no settings file at all.
+
+### Codex
+
+With `codex` installed beside `claude`, any step can run on either. The skills
+are the same files: coop rewrites them as it writes them out, so
+`/coop:plan` becomes `$coop-plan`, linked into `~/.agents/skills`. Codex has no
+plugin prefix, which is why they are `coop-<name>`. They appear in every Codex
+session, including ones you start yourself, and work there with prompts.
+`commander` is not among them, since it leans on Claude Code's `/loop`; the
+commander runs on Claude and can start cards on Codex. `-plugin=false` skips
+the links.
+
+On the board, `enter` on a card that would start a session asks
+`start with claude or codex?` when both are installed: `c`, `x`, or `enter`
+for the one the `n` picker last used. Jumping to a session already open on a
+card never asks. To move a half-finished card, such as an `sdd` run that
+Claude left halfway, close its session, press `enter`, and pick the other;
+`sdd` resumes from its progress file. coop still refuses a second session on a
+card that has one open. A conversation does not move, only the card.
+
+`coop work launch <slug> --agent codex` does the same from the CLI, and a
+round line may end `codex` (see [The commander](#the-commander)).
+
+On Codex only `coop work finished`, `sessions` and `status` are approved
+without asking, by `coop hook` rather than a settings file. The verbs that
+only write files in the repo run inside Codex's sandbox and need no
+approval; `launch` and `watch` need out of it, so they ask. `done`, `rm` and
+`park` ask as described under [Permissions](#permissions). What approval
+means there is in [docs/toolbox.md](toolbox.md#codex-sessions).
 
 ## Resurfacing
 
@@ -516,6 +555,8 @@ Clicking selects a row in either column.
 | planned | new session running `/coop:sdd <slug>` |
 | implementing, no session | new session running `/coop:sdd <slug>` — its own resume-or-discard question takes over |
 | review | nothing to launch; waiting on your commit and `/coop:ledger close` |
+
+On a Codex session the same step starts as `$coop-<step> <slug>`; see [Codex](#codex).
 
 The new session is named `<repo>-<card without date>`, starts in the repo
 root, and is tagged with the card in a tmux pane option, `@coop_card`, which

@@ -32,15 +32,16 @@ go build -o /tmp/coop-e2e ./cmd/coop
 # Sessions get distinct start dirs: the TUI groups by session_path
 # basename and no longer shows session names, so the dir basename is
 # what wait_for finds in the list.
-mkdir -p "$TMPD/stub" "$TMPD/zstub/.git" "$TMPD/zstub/.coop/work/2026-01-01-smoke-card"
+mkdir -p "$TMPD/stub" "$TMPD/zstub/.git/HEAD" "$TMPD/zstub/.coop/work/2026-01-01-smoke-card"
 printf 'smoke card\n' > "$TMPD/zstub/.coop/work/2026-01-01-smoke-card/task.md"
 tmux -L "$SOCKET" new-session -d -s stub -c "$TMPD/stub" \
   "sleep 3; printf 'Do you want to proceed?\n❯ 1. Yes\n  2. No\n\a'; printf '{\"hook_event_name\":\"PermissionRequest\",\"session_id\":\"stub\",\"cwd\":\"$TMPD/stub\",\"tool_name\":\"Bash\",\"tool_input\":{\"command\":\"rm -rf build/\"}}' | /tmp/coop-e2e hook; sleep 300"
 tmux -L "$SOCKET" set -g monitor-bell on
 
-# The hub TUI in its own session on the same socket.
+# The hub TUI in its own session on the same socket. -codex-cmd off: a machine
+# with Codex installed would otherwise get the picker's extra line.
 tmux -L "$SOCKET" new-session -d -s hub -x 100 -y 30 \
-  "/tmp/coop-e2e -socket '$SOCKET' -allowed-cmds sleep,sh,bash -config '$TMPD/config.json' -claude-cmd 'sleep 300' -hooks=false -plugin=false"
+  "/tmp/coop-e2e -socket '$SOCKET' -allowed-cmds sleep,sh,bash -config '$TMPD/config.json' -claude-cmd 'sleep 300' -codex-cmd off -hooks=false -plugin=false"
 
 wait_for() { # wait_for <pattern> <pane>
   for _ in $(seq 40); do

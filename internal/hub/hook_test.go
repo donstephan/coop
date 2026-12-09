@@ -13,6 +13,14 @@ func TestParseHookPayload(t *testing.T) {
 		p.CWD != "/home/user/alpha" || p.NotificationType != "idle_prompt" {
 		t.Fatalf("payload = %+v ok=%v", p, ok)
 	}
+	// A tool's input is its own business: any shape still carries the event.
+	for _, in := range []string{`{"command":["ls"]}`, `"text"`, `[1]`, `null`, `7`} {
+		p, ok := ParseHookPayload(strings.NewReader(
+			`{"hook_event_name":"PostToolUse","tool_name":"mcp__x__y","tool_input":` + in + `}`))
+		if !ok || p.Event != "PostToolUse" {
+			t.Errorf("tool_input %s dropped the event", in)
+		}
+	}
 	if _, ok := ParseHookPayload(strings.NewReader("not json")); ok {
 		t.Error("garbage parsed as payload")
 	}
@@ -236,6 +244,90 @@ func TestHookEventsCoverage(t *testing.T) {
 			Source: "startup", NotificationType: "permission_prompt"})
 		if status != "" || identity || clear {
 			t.Errorf("hookAction handles unregistered event %q", ev)
+		}
+	}
+}
+
+func TestApplyHookInterrupt(t *testing.T) {
+	tm := &fakeTmux{}
+	now := time.Unix(1753900200, 0)
+	ApplyHook(tm, "%1", HookPayload{Event: "UserPromptSubmit", SessionID: "s"}, now)
+	ApplyHook(tm, "%1", HookPayload{Event: "Interrupt", SessionID: "s"}, now)
+	if got := tm.paneOpts["%1/"+ClaudeStatusMarker]; got != "idle" {
+		t.Errorf("status after Interrupt = %q, want idle", got)
+	}
+}
+
+func TestSkipCodexSubagent(t *testing.T) {
+	cases := []struct {
+		event, status string
+		agent         string
+		want          bool
+	}{
+		{"PermissionRequest", "busy", "a1", false},
+		{"PostToolUse", "waiting", "a1", false},
+		{"PostToolUse", "idle", "a1", true},
+		{"PostToolUse", "busy", "a1", true},
+		{"UserPromptSubmit", "idle", "a1", true},
+		{"PostToolUse", "idle", "", false},
+		{"UserPromptSubmit", "idle", "", false},
+	}
+	for _, tc := range cases {
+		tm := &fakeTmux{paneOpts: map[string]string{"%1/" + ClaudeStatusMarker: tc.status}}
+		got := SkipCodexSubagent(tm, "%1", HookPayload{Event: tc.event, AgentID: tc.agent})
+		if got != tc.want {
+			t.Errorf("%s/%s agent=%q: skip = %v, want %v", tc.event, tc.status, tc.agent, got, tc.want)
+		}
+	}
+}
+
+// A subagent's dialog borrows the row: answered, the row goes back to what
+// it was before, since the parent may have stopped and will not say so
+// again.
+func TestApplyCodexHookRestoresAfterSubagentDialog(t *testing.T) {
+	type ev struct{ event, agent string }
+	ask, used := ev{"PermissionRequest", "a1"}, ev{"PostToolUse", "a1"}
+	cases := []struct {
+		name string
+		evs  []ev
+		want string
+		// open is set where a dialog is still open after the events, so the
+		// row must read needs input from Codex's title.
+		open bool
+	}{
+		{"parent stopped", []ev{{"Stop", ""}, ask, used}, "idle", false},
+		{"asking", []ev{{"Stop", ""}, ask}, "waiting", false},
+		{"parent busy", []ev{{"UserPromptSubmit", ""}, ask, used}, "busy", false},
+		// a1's answer publishes idle, but a2's dialog is still open and the
+		// title says so.
+		{"second dialog while waiting", []ev{{"Stop", ""}, ask, {"PermissionRequest", "a2"}, used}, "idle", true},
+		{"both answered", []ev{{"Stop", ""}, ask, {"PermissionRequest", "a2"}, used, {"PostToolUse", "a2"}}, "idle", false},
+		{"two in turn", []ev{{"Stop", ""}, ask, used, {"UserPromptSubmit", ""}, ask, used}, "busy", false},
+		{"stale under the parent's own dialog",
+			[]ev{{"Stop", ""}, ask, used, {"UserPromptSubmit", ""}, {"PermissionRequest", ""}, used}, "busy", false},
+	}
+	for _, tc := range cases {
+		tm := &fakeTmux{}
+		for i, e := range tc.evs {
+			p := HookPayload{Event: e.event, AgentID: e.agent, SessionID: "s"}
+			if err := ApplyCodexHook(tm, "%1", p, time.Unix(int64(100+i), 0)); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if got := tm.paneOpts["%1/"+ClaudeStatusMarker]; got != tc.want {
+			t.Errorf("%s: status = %q, want %q", tc.name, got, tc.want)
+		}
+		if tc.open {
+			pane := Pane{Title: "[ ! ] Action Required | fix valve", Claude: &ClaudeState{Status: tm.paneOpts["%1/"+ClaudeStatusMarker]}}
+			if got := StatusFor(pane); got != StatusNeedsInput {
+				t.Errorf("%s: row = %v, want needs input", tc.name, got)
+			}
+		}
+		if err := ApplyCodexHook(tm, "%1", HookPayload{Event: "SessionEnd"}, time.Unix(900, 0)); err != nil {
+			t.Fatal(err)
+		}
+		if len(tm.paneOpts) != 0 {
+			t.Errorf("%s: options left after SessionEnd: %v", tc.name, tm.paneOpts)
 		}
 	}
 }

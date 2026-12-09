@@ -310,7 +310,7 @@ func TestRepoRoot(t *testing.T) {
 	tmp := t.TempDir()
 
 	repo := filepath.Join(tmp, "repo")
-	if err := os.MkdirAll(filepath.Join(repo, ".git"), 0o755); err != nil {
+	if err := os.MkdirAll(filepath.Join(repo, ".git", "HEAD"), 0o755); err != nil {
 		t.Fatal(err)
 	}
 	sub := filepath.Join(repo, "a", "b")
@@ -335,5 +335,22 @@ func TestRepoRoot(t *testing.T) {
 	// hit inside it is a failure.
 	if got, err := RepoRoot(bare); err == nil && strings.HasPrefix(got, tmp) {
 		t.Fatalf("RepoRoot(bare) = %q, want no repo inside the temp tree", got)
+	}
+}
+
+// Codex's sandbox leaves empty .git directories behind, in /tmp among
+// other places. Git looks past one, and so must this: taken for a repo, it
+// claims everything below it.
+func TestRepoRootSkipsEmptyGitDir(t *testing.T) {
+	repo := filepath.Join(t.TempDir(), "repo")
+	writeFile(t, filepath.Join(repo, ".git", "HEAD"), "ref: refs/heads/main\n")
+	sub := filepath.Join(repo, "a", "b")
+	for _, dir := range []string{filepath.Join(repo, "a", ".git"), sub} {
+		if err := os.MkdirAll(dir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if got, err := RepoRoot(sub); err != nil || got != repo {
+		t.Errorf("RepoRoot(sub) = %q, %v; want %q", got, err, repo)
 	}
 }

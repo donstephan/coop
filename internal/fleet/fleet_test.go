@@ -4,6 +4,7 @@ import (
 	"errors"
 	"testing"
 
+	"coop/internal/agent"
 	"coop/internal/hub"
 	"coop/internal/work"
 )
@@ -17,8 +18,22 @@ func TestPrompt(t *testing.T) {
 		work.StageReview:       "",
 		work.StageDone:         "",
 	} {
-		if got := Prompt(stage, "alpha"); got != want {
+		if got := Prompt(agent.Claude, stage, "alpha"); got != want {
 			t.Errorf("Prompt(%s) = %q, want %q", stage, got, want)
+		}
+	}
+}
+
+func TestPromptCodex(t *testing.T) {
+	for stage, want := range map[work.Stage]string{
+		work.StageInbox:   "$coop-brainstorm alpha",
+		work.StageSpecced: "$coop-plan alpha",
+		work.StagePlanned: "$coop-sdd alpha",
+		work.StageReview:  "",
+		work.StageDone:    "",
+	} {
+		if got := Prompt(agent.Codex, stage, "alpha"); got != want {
+			t.Errorf("Prompt(codex, %s) = %q, want %q", stage, got, want)
 		}
 	}
 }
@@ -52,7 +67,7 @@ func TestSessionName(t *testing.T) {
 
 func TestStartTagsCard(t *testing.T) {
 	f := &fakeTmux{}
-	tagged, err := Start(f, "sprocket-v2-fix", "/home/user/sprocket-v2", "claude", "2026-01-02-fix", "plan", 0, 0)
+	tagged, err := Start(f, "sprocket-v2-fix", "/home/user/sprocket-v2", "claude", agent.Claude, "2026-01-02-fix", "plan", 0, 0)
 	if err != nil || !tagged {
 		t.Fatalf("Start = %v, %v", tagged, err)
 	}
@@ -70,7 +85,7 @@ func TestStartTagsCard(t *testing.T) {
 
 func TestStartNoCardNoTag(t *testing.T) {
 	f := &fakeTmux{}
-	tagged, err := Start(f, "sprocket-v2-fix", "/home/user/sprocket-v2", "claude", "", "plan", 0, 0)
+	tagged, err := Start(f, "sprocket-v2-fix", "/home/user/sprocket-v2", "claude", agent.Claude, "", "plan", 0, 0)
 	if err != nil || tagged {
 		t.Fatalf("Start = %v, %v", tagged, err)
 	}
@@ -81,8 +96,39 @@ func TestStartNoCardNoTag(t *testing.T) {
 
 func TestStartTagFailureIsNotAnError(t *testing.T) {
 	f := &fakeTmux{setErr: errors.New("boom")}
-	tagged, err := Start(f, "sprocket-v2-fix", "/home/user/sprocket-v2", "claude", "2026-01-02-fix", "plan", 0, 0)
+	tagged, err := Start(f, "sprocket-v2-fix", "/home/user/sprocket-v2", "claude", agent.Claude, "2026-01-02-fix", "plan", 0, 0)
 	if err != nil || tagged {
 		t.Errorf("Start = %v, %v, want false, nil", tagged, err)
+	}
+}
+
+func TestStartTagsAgent(t *testing.T) {
+	f := &fakeTmux{}
+	tagged, err := Start(f, "alpha-a", "/home/user/alpha", "codex", agent.Codex, "", "", 0, 0)
+	if err != nil || tagged {
+		t.Fatalf("Start = %v, %v", tagged, err)
+	}
+	id := f.sessions["alpha-a"]
+	if len(f.opts) != 1 || f.opts[id+"/"+hub.AgentMarker] != "codex" {
+		t.Errorf("options = %v, want only the agent", f.opts)
+	}
+
+	f = &fakeTmux{}
+	tagged, err = Start(f, "alpha-b", "/home/user/alpha", "codex", agent.Codex, "2026-01-02-fix", "plan", 0, 0)
+	if err != nil || !tagged {
+		t.Fatalf("Start = %v, %v", tagged, err)
+	}
+	id = f.sessions["alpha-b"]
+	if f.opts[id+"/"+hub.AgentMarker] != "codex" || f.opts[id+"/"+hub.CardMarker] != "2026-01-02-fix" || f.opts[id+"/"+StepMarker] != "plan" {
+		t.Errorf("options = %v", f.opts)
+	}
+
+	// A Claude session with a card carries no agent tag.
+	f = &fakeTmux{}
+	if _, err := Start(f, "alpha-c", "/home/user/alpha", "claude", agent.Claude, "2026-01-02-fix", "plan", 0, 0); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := f.opts[f.sessions["alpha-c"]+"/"+hub.AgentMarker]; ok {
+		t.Errorf("claude pane tagged with an agent: %v", f.opts)
 	}
 }

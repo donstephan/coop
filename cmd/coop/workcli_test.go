@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"coop/internal/agent"
 	"coop/internal/fleet"
 	"coop/internal/hub"
 	"coop/internal/work"
@@ -20,7 +21,7 @@ func workClock() time.Time { return time.Date(2026, 12, 1, 9, 0, 0, 0, time.UTC)
 func newWorkRepo(t *testing.T) string {
 	t.Helper()
 	repo := t.TempDir()
-	if err := os.Mkdir(filepath.Join(repo, ".git"), 0o755); err != nil {
+	if err := os.MkdirAll(filepath.Join(repo, ".git", "HEAD"), 0o755); err != nil {
 		t.Fatal(err)
 	}
 	return repo
@@ -383,10 +384,11 @@ func (f *fleetFake) UnsetPaneOption(pane, name string) error { return nil }
 // real seams afterwards.
 func useFleet(t *testing.T, fake *fleetFake) {
 	t.Helper()
-	oldTmux, oldOpts, oldSleep := fleetTmux, fleetLaunchOptions, fleetSleep
-	t.Cleanup(func() { fleetTmux, fleetLaunchOptions, fleetSleep = oldTmux, oldOpts, oldSleep })
+	oldTmux, oldOpts, oldSleep, oldAgents := fleetTmux, fleetLaunchOptions, fleetSleep, fleetAgents
+	t.Cleanup(func() { fleetTmux, fleetLaunchOptions, fleetSleep, fleetAgents = oldTmux, oldOpts, oldSleep, oldAgents })
 	fleetTmux = func() fleet.Tmux { return fake }
-	fleetLaunchOptions = func() fleet.LaunchOptions { return fleet.LaunchOptions{ClaudeCmd: "claude"} }
+	fleetLaunchOptions = func(k agent.Kind) fleet.LaunchOptions { return fleet.LaunchOptions{Agent: k, Cmd: string(k)} }
+	fleetAgents = func() agent.Set { return agent.Set{Claude: "claude", Codex: "codex"} }
 	fleetSleep = func(time.Duration) {}
 }
 
@@ -410,6 +412,47 @@ func TestWorkCLILaunch(t *testing.T) {
 	out := mustWork(t, repo, "launch", slug)
 	if len(fake.created) != 1 || out != fake.created[0]+"\n" {
 		t.Fatalf("stdout %q, created %v", out, fake.created)
+	}
+}
+
+func TestWorkCLILaunchAgent(t *testing.T) {
+	both := agent.Set{Claude: "claude", Codex: "codex"}
+	cases := []struct {
+		name    string
+		set     agent.Set
+		args    []string
+		want    agent.Kind
+		code    int
+		errs    string
+		created bool
+	}{
+		{"flag codex", both, []string{"--agent", "codex"}, agent.Codex, 0, "", true},
+		{"both installed", both, nil, agent.Claude, 0, "", true},
+		{"neither installed", agent.Set{}, nil, "", 1, "claude is not on PATH", false},
+		{"codex alone", agent.Set{Codex: "codex"}, nil, agent.Codex, 0, "", true},
+		{"codex missing", agent.Set{Claude: "claude"}, []string{"--agent", "codex"}, "", 1, "codex is not on PATH", false},
+		{"unknown agent", both, []string{"--agent", "gemini"}, "", 2, "usage:", false},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			repo := newWorkRepo(t)
+			slug := plannedWorkCard(t, repo)
+			fake := &fleetFake{}
+			useFleet(t, fake)
+			fleetAgents = func() agent.Set { return c.set }
+			var got agent.Kind
+			fleetLaunchOptions = func(k agent.Kind) fleet.LaunchOptions {
+				got = k
+				return fleet.LaunchOptions{Agent: k, Cmd: string(k)}
+			}
+			code, _, errs := runWork(t, repo, append([]string{"launch", slug}, c.args...)...)
+			if code != c.code || !strings.Contains(errs, c.errs) {
+				t.Fatalf("exit %d, stderr %q", code, errs)
+			}
+			if got != c.want || (len(fake.created) == 1) != c.created {
+				t.Errorf("agent %q, created %v", got, fake.created)
+			}
+		})
 	}
 }
 
@@ -663,4 +706,33 @@ func TestWorkCLIWatchDefaultTimeout(t *testing.T) {
 	if code != 0 || out.String() != "timeout\n" || sleeps != 4 {
 		t.Fatalf("exit %d, stdout %q, stderr %q, %d hourly polls (want 4)", code, out.String(), errb.String(), sleeps)
 	}
+}
+
+func TestWorkCLISandboxedVerbsAsk(t *testing.T) {
+	old := codexSandboxed
+	t.Cleanup(func() { codexSandboxed = old })
+
+	repo := newWorkRepo(t)
+	slug := strings.TrimSpace(mustWork(t, repo, "add", "Footer stale"))
+
+	codexSandboxed = func() bool { return true }
+	for _, args := range [][]string{{"done", slug}, {"rm", slug}, {"park", slug}} {
+		code, out, errOut := runWork(t, repo, args...)
+		want := "coop work: " + args[0] + " asks your partner first: run it again with escalated permissions\n"
+		if code != 1 || out != "" || errOut != want {
+			t.Fatalf("%v: code=%d out=%q err=%q", args, code, out, errOut)
+		}
+	}
+	ls := mustWork(t, repo, "ls")
+	if !strings.Contains(ls, "Footer stale") || strings.Contains(ls, "parked") {
+		t.Fatalf("a refused verb changed the card:\n%s", ls)
+	}
+	mustWork(t, repo, "add", "Another")
+
+	codexSandboxed = func() bool { return false }
+	mustWork(t, repo, "park", slug)
+	mustWork(t, repo, "unpark", slug)
+	mustWork(t, repo, "done", slug)
+	other := strings.TrimSpace(mustWork(t, repo, "add", "Third"))
+	mustWork(t, repo, "rm", other)
 }

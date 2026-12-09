@@ -11,6 +11,7 @@ import (
 	"strings"
 	"time"
 
+	"coop/internal/agent"
 	"coop/internal/work"
 )
 
@@ -57,6 +58,9 @@ type Pane struct {
 	// The hook-published state for this pane's claude, when its session
 	// carries the injected hooks (see hook.go). Nil for everything else.
 	Claude *ClaudeState
+
+	// Agent is agent.Codex for a Codex session; zero means Claude.
+	Agent agent.Kind
 
 	// Stats from the session's transcript, filled only when the TUI is
 	// showing a column that needs them (see Transcripts). Nil otherwise.
@@ -106,7 +110,7 @@ func (t *ExecTmux) SendKeys(pane string, keys ...string) error {
 
 // DefaultAllowedCmds is the built-in pane_current_command allowlist: the
 // hub flag's default, gating every key the TUI sends to a session.
-const DefaultAllowedCmds = "claude,node"
+const DefaultAllowedCmds = "claude,node,codex"
 
 func (t *ExecTmux) PaneCommand(pane string) (string, error) {
 	out, err := t.run("display-message", "-p", "-t", pane, "#{pane_current_command}")
@@ -132,6 +136,10 @@ const (
 	ClaudeSessionMarker = "@coop_session_id"    // names the transcript file
 	ClaudeCWDMarker     = "@coop_claude_cwd"    // claude's cwd — the project slug
 
+	// SubagentPriorMarker is the status a Codex row had before a
+	// subagent's dialog made it waiting; see ApplyCodexHook.
+	SubagentPriorMarker = "@coop_subagent_prior"
+
 	// CardMarker names the work-store card a session was launched on.
 	// Like every option on the socket it is writable by any monitored
 	// session and is not a boundary: the worst a forged value does is a
@@ -149,6 +157,10 @@ const (
 	// a step costs no tmux call of its own. Not a boundary: a forged value
 	// gets a wrong step column or a wrong refusal.
 	StepMarker = "@coop_step"
+
+	// AgentMarker names the provider a session runs, set at create time
+	// when it is not Claude. Not a boundary: a forged value relabels a row.
+	AgentMarker = "@coop_agent"
 )
 
 // ValidStep reports whether s is a step coop launches a session for.
@@ -158,11 +170,11 @@ func ValidStep(s string) bool {
 
 // \x1f (unit separator) can't appear in titles or session names; \t can.
 // The trailing user options render as "" when unset.
-const paneFormat = "#{session_name}\x1f#{pane_id}\x1f#{pane_pid}\x1f#{pane_title}\x1f#{window_bell_flag}\x1f#{pane_current_command}\x1f#{session_created}\x1f#{session_path}\x1f#{" + HubMarker + "}\x1f#{" + WorkingMarker + "}\x1f#{" + DoneSinceMarker + "}\x1f#{" + NotifiedMarker + "}\x1f#{" + ClaudeStatusMarker + "}\x1f#{" + ClaudeSinceMarker + "}\x1f#{" + ClaudeSessionMarker + "}\x1f#{" + ClaudeCWDMarker + "}\x1f#{" + CardMarker + "}\x1f#{" + FinishedMarker + "}\x1f#{" + StepMarker + "}"
+const paneFormat = "#{session_name}\x1f#{pane_id}\x1f#{pane_pid}\x1f#{pane_title}\x1f#{window_bell_flag}\x1f#{pane_current_command}\x1f#{session_created}\x1f#{session_path}\x1f#{" + HubMarker + "}\x1f#{" + WorkingMarker + "}\x1f#{" + DoneSinceMarker + "}\x1f#{" + NotifiedMarker + "}\x1f#{" + ClaudeStatusMarker + "}\x1f#{" + ClaudeSinceMarker + "}\x1f#{" + ClaudeSessionMarker + "}\x1f#{" + ClaudeCWDMarker + "}\x1f#{" + CardMarker + "}\x1f#{" + FinishedMarker + "}\x1f#{" + StepMarker + "}\x1f#{" + AgentMarker + "}"
 
 // paneFields is paneFormat's field count. parsePanes drops any line that
 // does not have exactly this many, so the two must move together.
-const paneFields = 19
+const paneFields = 20
 
 // escapedSep is what tmux ≤ 3.4 prints instead of the \x1f separator:
 // those versions run -F output through vis(3), so every non-printable
@@ -209,6 +221,9 @@ func parsePanes(out string) []Pane {
 		}
 		if ValidStep(f[18]) {
 			p.Step = f[18]
+		}
+		if k, _ := agent.Parse(f[19]); k == agent.Codex || (f[19] == "" && f[5] == "codex") {
+			p.Agent = agent.Codex
 		}
 		if work.ValidSlug(f[16]) {
 			p.Card = f[16]
@@ -451,5 +466,10 @@ func isNoServer(err error) bool {
 		return false
 	}
 	msg := err.Error()
+	if strings.Contains(msg, "Operation not permitted") {
+		// A sandbox denying the socket is a server we cannot reach, not one
+		// that is gone; reading it as "no sessions" hides the real failure.
+		return false
+	}
 	return strings.Contains(msg, "no server running") || strings.Contains(msg, "error connecting to")
 }

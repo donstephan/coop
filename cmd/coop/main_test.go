@@ -20,7 +20,7 @@ func indexOfSubslice(haystack, needle []string) int {
 }
 
 func TestCreateArgvChainsDefaults(t *testing.T) {
-	got := createArgv("/bin/self", "cc", "claude,node", "/cfg.json", "claude",
+	got := createArgv("/bin/self", "cc", "claude,node", "/cfg.json", "claude", "codex",
 		"5m", true, true, nil, "roost-2")
 
 	// -f /dev/null keeps the user's personal tmux.conf off the hub server.
@@ -31,7 +31,7 @@ func TestCreateArgvChainsDefaults(t *testing.T) {
 
 	suffix := []string{";", "new-session", "-d", "-s", "roost-2",
 		"/bin/self", "-socket", "cc", "-allowed-cmds", "claude,node",
-		"-config", "/cfg.json", "-claude-cmd", "claude", "-done-ttl", "5m",
+		"-config", "/cfg.json", "-claude-cmd", "claude", "-codex-cmd", "codex", "-done-ttl", "5m",
 		"-hooks=true",
 		"-plugin=true",
 		";", "set-option", "-t", "roost-2:", "@coop", "1"}
@@ -65,7 +65,7 @@ func TestCreateArgvPropagatesHooksAndPluginIndependently(t *testing.T) {
 		{false, false, []string{"-hooks=false", "-plugin=false"}},
 	}
 	for _, tt := range tests {
-		got := createArgv("/bin/self", "cc", "claude,node", "/cfg.json", "claude",
+		got := createArgv("/bin/self", "cc", "claude,node", "/cfg.json", "claude", "codex",
 			"5m", tt.hooks, tt.plugin, nil, "roost")
 		if indexOfSubslice(got, tt.want) == -1 {
 			t.Errorf("hooks=%v plugin=%v: argv = %v, want %v",
@@ -75,7 +75,7 @@ func TestCreateArgvPropagatesHooksAndPluginIndependently(t *testing.T) {
 }
 
 func TestCreateArgvAppendsOverridesLast(t *testing.T) {
-	got := createArgv("/bin/self", "cc", "claude,node", "/cfg.json", "claude",
+	got := createArgv("/bin/self", "cc", "claude,node", "/cfg.json", "claude", "codex",
 		"5m", false, false, [][]string{{"set", "-g", "mouse", "off"}}, "roost")
 
 	// Overrides come after every default (so they win), right before
@@ -140,5 +140,11 @@ func TestNextHubName(t *testing.T) {
 		if got := nextHubName(sessions); got != c.want {
 			t.Errorf("nextHubName(%v) = %q, want %q", c.names, got, c.want)
 		}
+	}
+}
+
+func TestDefaultAllowedCmds(t *testing.T) {
+	if hub.DefaultAllowedCmds != "claude,node,codex" {
+		t.Fatalf("DefaultAllowedCmds = %q", hub.DefaultAllowedCmds)
 	}
 }

@@ -5,6 +5,8 @@ import (
 	"path/filepath"
 	"reflect"
 	"testing"
+
+	"coop/internal/agent"
 )
 
 func writeRound(t *testing.T, repo, text string) {
@@ -20,7 +22,7 @@ func writeRound(t *testing.T, repo, text string) {
 
 func TestParseRound(t *testing.T) {
 	r := ParseRound("limit: 2\n1. alpha sdd\n2. beta plan\n3. gamma brainstorm\n")
-	want := Round{Limit: 2, Entries: []Entry{{"alpha", "sdd"}, {"beta", "plan"}, {"gamma", "brainstorm"}}}
+	want := Round{Limit: 2, Entries: []Entry{{Slug: "alpha", Step: "sdd"}, {Slug: "beta", Step: "plan"}, {Slug: "gamma", Step: "brainstorm"}}}
 	if !reflect.DeepEqual(r, want) {
 		t.Fatalf("got %+v", r)
 	}
@@ -31,7 +33,7 @@ func TestParseRoundLenient(t *testing.T) {
 	if r.Limit != 3 {
 		t.Errorf("limit %d, want default 3", r.Limit)
 	}
-	if got := []Entry{{"alpha", "sdd"}, {"beta", "plan"}, {"gamma", "brainstorm"}, {"delta", "sdd"}}; !reflect.DeepEqual(r.Entries, got) {
+	if got := []Entry{{Slug: "alpha", Step: "sdd"}, {Slug: "beta", Step: "plan"}, {Slug: "gamma", Step: "brainstorm"}, {Slug: "delta", Step: "sdd"}}; !reflect.DeepEqual(r.Entries, got) {
 		t.Errorf("entries %+v", r.Entries)
 	}
 	if !reflect.DeepEqual(r.Unreadable, []string{"# Round"}) {
@@ -48,7 +50,7 @@ func TestParseRoundBadLines(t *testing.T) {
 
 func TestParseRoundDuplicateSlug(t *testing.T) {
 	r := ParseRound("1. alpha plan\n2. beta sdd\n3. alpha sdd\n")
-	if want := []Entry{{"alpha", "plan"}, {"beta", "sdd"}}; !reflect.DeepEqual(r.Entries, want) {
+	if want := []Entry{{Slug: "alpha", Step: "plan"}, {Slug: "beta", Step: "sdd"}}; !reflect.DeepEqual(r.Entries, want) {
 		t.Fatalf("got %+v", r.Entries)
 	}
 }
@@ -77,5 +79,21 @@ func TestParseRoundLimitForms(t *testing.T) {
 		if r.Limit != 2 || len(r.Unreadable) != 0 || len(r.Entries) != 1 {
 			t.Errorf("%q: got %+v", in, r)
 		}
+	}
+}
+
+func TestParseRoundAgent(t *testing.T) {
+	r := ParseRound("alpha sdd codex\nbeta plan Codex\ngamma plan claude\ndelta plan\nepsilon sdd extra\n")
+	want := []Entry{
+		{Slug: "alpha", Step: "sdd", Agent: agent.Codex},
+		{Slug: "beta", Step: "plan", Agent: agent.Codex},
+		{Slug: "gamma", Step: "plan", Agent: agent.Claude},
+		{Slug: "delta", Step: "plan"},
+	}
+	if !reflect.DeepEqual(r.Entries, want) {
+		t.Errorf("entries %+v", r.Entries)
+	}
+	if len(r.Unreadable) != 1 || r.Unreadable[0] != "epsilon sdd extra" {
+		t.Errorf("unreadable %q", r.Unreadable)
 	}
 }

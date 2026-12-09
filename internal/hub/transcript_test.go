@@ -6,6 +6,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"coop/internal/agent"
 )
 
 // Real transcript lines (Claude Code 2.1.219), trimmed to the fields the
@@ -151,18 +153,27 @@ func TestTranscriptStatsFindsMovedProject(t *testing.T) {
 
 func TestAttachTranscriptStats(t *testing.T) {
 	panes := []Pane{
+		{ID: "%4", Agent: agent.Codex, Claude: &ClaudeState{SessionID: "cdx"}},
 		{ID: "%1", Claude: &ClaudeState{SessionID: "abc", CWD: "/home/user/coop"}},
 		{ID: "%2", Claude: &ClaudeState{SessionID: "none"}},
 		{ID: "%3"}, // no published state: no way to find a transcript
 	}
 	var asked []string
+	var codexAsked []string
 	AttachTranscriptStats(panes, func(id, cwd string) (TranscriptStats, bool) {
 		asked = append(asked, id)
 		if id == "abc" {
 			return TranscriptStats{Context: 100, Model: "claude-opus-5"}, true
 		}
 		return TranscriptStats{}, false
+	}, func(id, cwd string) (TranscriptStats, bool) {
+		codexAsked = append(codexAsked, id)
+		return TranscriptStats{Context: 7, Model: "gpt-6-luna"}, true
 	})
+	if len(codexAsked) != 1 || codexAsked[0] != "cdx" || panes[0].Stats == nil || panes[0].Stats.Context != 7 {
+		t.Errorf("codex pane should be read by the codex reader only, asked %v stats %+v", codexAsked, panes[0].Stats)
+	}
+	panes = panes[1:]
 	if panes[0].Stats == nil || panes[0].Stats.Context != 100 {
 		t.Errorf("pane %%1 should carry its stats, got %+v", panes[0].Stats)
 	}

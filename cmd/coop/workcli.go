@@ -11,6 +11,7 @@ import (
 	"strings"
 	"time"
 
+	"coop/internal/agent"
 	"coop/internal/fleet"
 	"coop/internal/hub"
 	"coop/internal/work"
@@ -24,6 +25,7 @@ func isWorkCmd(args []string) bool {
 
 func workUsage(w io.Writer) {
 	fmt.Fprintln(w, "usage: coop work <add|ls|path|done|rm|park|unpark|run|claims|ledger|launch|sessions|watch|round|finished|status|approve> [args]")
+	fmt.Fprintln(w, "       coop work launch <slug> [--agent claude|codex]")
 	fmt.Fprintln(w, "       coop work ledger <add --files a,b [--slug s] summary|ls|close --subject s n...>")
 }
 
@@ -42,7 +44,7 @@ var workFlags = map[string]map[string]bool{
 	"claims": {},
 	"ledger": {},
 
-	"launch":   {},
+	"launch":   {"agent": true},
 	"sessions": {},
 	"watch":    {"timeout": true},
 	"round":    {},
@@ -87,6 +89,43 @@ func parseWorkArgs(verb string, args []string) (pos []string, flags map[string]s
 		flags[name] = val
 	}
 	return pos, flags, true
+}
+
+// codexSandboxed reports a Codex session whose sandbox cannot reach coop's
+// tmux socket. Such a session's file writes need no approval, so the verbs
+// that are meant to prompt would otherwise run silently there.
+var codexSandboxed = func() bool {
+	if os.Getenv(agent.Env) != string(agent.Codex) {
+		return false
+	}
+	pane := os.Getenv("TMUX_PANE")
+	if pane == "" {
+		return false
+	}
+	tm := &hub.ExecTmux{Socket: hookSocket(os.Getenv("TMUX"))}
+	_, err := tm.PaneCommand(pane)
+	return err != nil
+}
+
+// launchAgent picks the agent a launch runs: --agent, else Claude unless
+// Codex is the only one installed. An agent that is not on PATH refuses
+// before anything is created, rather than starting a session that dies.
+func launchAgent(name string, stderr io.Writer) (agent.Kind, int) {
+	set := fleetAgents()
+	kind := set.Default()
+	if name != "" {
+		k, ok := agent.Parse(name)
+		if !ok {
+			workUsage(stderr)
+			return "", 2
+		}
+		kind = k
+	}
+	if set.Command(kind) == "" {
+		fmt.Fprintf(stderr, "coop work: %s is not on PATH\n", kind)
+		return "", 1
+	}
+	return kind, 0
 }
 
 func runWorkCLI(args []string, cwd string, now func() time.Time, stdout, stderr io.Writer) int {
@@ -134,6 +173,14 @@ func runWorkCLI(args []string, cwd string, now func() time.Time, stdout, stderr 
 	if !ok {
 		workUsage(stderr)
 		return 2
+	}
+
+	// Guards against a slip: these verbs only write files, so Codex's
+	// sandbox would let them run with no prompt. Failing here makes the
+	// session retry with escalated permissions, which is the prompt.
+	if (verb == "done" || verb == "rm" || verb == "park") && codexSandboxed() {
+		fmt.Fprintf(stderr, "coop work: %s asks your partner first: run it again with escalated permissions\n", verb)
+		return 1
 	}
 
 	// Long on purpose: the commander's heartbeat is what recovers a lost
@@ -222,7 +269,11 @@ func runWorkCLI(args []string, cwd string, now func() time.Time, stdout, stderr 
 			}
 		}
 	case "launch":
-		name, err := fleet.Launch(fleetTmux(), repo, pos[0], fleetLaunchOptions)
+		kind, code := launchAgent(flags["agent"], stderr)
+		if code != 0 {
+			return code
+		}
+		name, err := fleet.Launch(fleetTmux(), repo, pos[0], func() fleet.LaunchOptions { return fleetLaunchOptions(kind) })
 		var busy *fleet.BusyError
 		if errors.As(err, &busy) {
 			fmt.Fprintf(stderr, "coop work: %s is running in %s\n", pos[0], busy.Session)

@@ -99,6 +99,8 @@ this slug's RUN; other cards' runs may be concurrent.
 
 ## Per task
 
+**No subagent tool?** Do each task yourself, in plan order, under the same rules and gates, and do the final review yourself after re-reading the plan and the spec. Say in your closing report that no fresh reviewer read it.
+
 1. Dispatch a fresh implementer subagent with:
    - one line on where this task fits in the project
    - the plan path and task number: "read task N — it is your requirements"

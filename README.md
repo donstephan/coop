@@ -64,6 +64,28 @@ starts. You can also fill the list in by hand:
 }
 ```
 
+## Codex
+
+If `codex` (OpenAI's Codex CLI) is on your `PATH` beside `claude`, a session can
+be either. The `n` picker shows `[claude]  codex` above the repos; `tab`
+switches, and `enter` starts the highlighted one. The choice starts on Claude
+and is kept until the hub exits. The board's `enter` asks `c` or `x` when it
+would start a session. With only one of them installed nothing asks, and with
+only Claude nothing changes on screen.
+
+A Codex row carries a dim `codex` tag and shows working, waiting, done and
+idle like any other. Digit answers, `d`, `s` and the live view work too.
+
+Codex asks you twice the first time. Once to trust the folder, and once to
+review coop's hooks ("Hooks need review"). Say yes to both: coop never edits
+`~/.codex/config.toml` and never skips either prompt. Until the hooks are
+trusted a row runs on the pane title alone. Commands the repo's toolbox
+allowed at launch run without a prompt, until `.coop/toolbox.json` or
+`.coop/tools.Dockerfile` is edited; see
+[docs/toolbox.md](docs/toolbox.md#codex-sessions).
+The `/coop:*` skills are there as `$coop-brainstorm`, `$coop-plan` and so on
+([docs/work.md](docs/work.md)), linked into `~/.agents/skills`.
+
 ## Keys
 
 | Key | Action |
@@ -86,7 +108,7 @@ starts. You can also fill the list in by hand:
 
 Every key coop sends on your behalf — the digits, backspace, and
 the `/` that starts a slash command — refuses unless the pane is running
-an allowed command (`-allowed-cmds`, default `claude,node`), so a dead
+an allowed command (`-allowed-cmds`, default `claude,node,codex`), so a dead
 claude's shell never receives stray keystrokes.
 
 ## Toolbox
@@ -340,10 +362,11 @@ or personal `sdd`/`ledger` skills before — is [docs/work.md](docs/work.md).
 |------|-----|---------|---------|
 | `-socket` | `COOP_SOCKET` | `coop` | tmux socket name (`tmux -L`) |
 | `-config` | `COOP_CONFIG` | `~/.config/coop/config.json` | the file below: repo list, tmux overrides, toolbox settings |
-| `-claude-cmd` | `COOP_CLAUDE_CMD` | `claude` | the command a new session runs |
+| `-claude-cmd` | `COOP_CLAUDE_CMD` | `claude` | the command a new session runs. Plain `claude` must be on `PATH` to be offered; anything else is taken at its word |
+| `-codex-cmd` | `COOP_CODEX_CMD` | `codex` | the command a new Codex session runs. `off` disables Codex |
 | `-hooks` | `COOP_HOOKS` | on | publish status through `coop hook` (see [How it works](#how-it-works)). `0` or `false` opts out, which drops those sessions to title-only status |
 | `-plugin` | `COOP_PLUGIN` | on | inject coop's skills (`/coop:init` and the [work store](#work-store) skills) into new sessions. `0` or `false` opts out |
-| `-allowed-cmds` | `COOP_ALLOWED_CMDS` | `claude,node` | commands quick-send may target (`""` = never send) |
+| `-allowed-cmds` | `COOP_ALLOWED_CMDS` | `claude,node,codex` | commands quick-send may target (`""` = never send) |
 | `-done-ttl` | `COOP_DONE_TTL` | `5m` | how long a finished session shows `done` before decaying to idle (`0` disables) |
 | `toolbox.enabled` (config.json) | — | on | `false` stops new sessions getting shims |
 | `toolbox.engine` (config.json) | — | `docker` | container engine (`podman` works) |

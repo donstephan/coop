@@ -3,15 +3,18 @@ package fleet
 import (
 	"fmt"
 
+	"coop/internal/agent"
 	"coop/internal/hub"
 	"coop/internal/work"
 )
 
-// LaunchOptions carries what the caller owns: the claude command and how a
-// session's command is wrapped (the toolbox PATH prefix, hook settings).
+// LaunchOptions carries what the caller owns: which agent runs, its base
+// command, and how a session's command is wrapped (the toolbox PATH prefix,
+// hook settings).
 type LaunchOptions struct {
-	ClaudeCmd string
-	Wrap      func(dir, cmd string) string // nil means identity
+	Agent agent.Kind // "" means Claude
+	Cmd   string
+	Wrap  func(dir, cmd string) string // nil means identity
 }
 
 // BusyError says a session is open on the card and not finished, which
@@ -46,8 +49,7 @@ func Launch(tm Tmux, repo, slug string, opt func() LaunchOptions) (string, error
 		return "", fmt.Errorf("card %s is done", slug)
 	}
 	step := StepOf(c.Stage)
-	prompt := Prompt(c.Stage, slug)
-	if prompt == "" {
+	if step == "" {
 		return "", fmt.Errorf("card %s at stage %s has nothing to launch", slug, c.Stage)
 	}
 	panes, err := tm.ListSessions()
@@ -71,12 +73,16 @@ func Launch(tm Tmux, repo, slug string, opt func() LaunchOptions) (string, error
 		}
 	}
 	o := opt()
+	kind := o.Agent
+	if kind == "" {
+		kind = agent.Claude
+	}
 	name := SessionName(names, repo, slug)
-	cmd := hub.PromptCommand(o.ClaudeCmd, prompt)
+	cmd := hub.PromptCommand(o.Cmd, Prompt(kind, c.Stage, slug))
 	if o.Wrap != nil {
 		cmd = o.Wrap(repo, cmd)
 	}
-	if _, err := Start(tm, name, repo, cmd, slug, step, 0, 0); err != nil {
+	if _, err := Start(tm, name, repo, cmd, kind, slug, step, 0, 0); err != nil {
 		return "", err
 	}
 	return name, nil

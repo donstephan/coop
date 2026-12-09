@@ -19,6 +19,7 @@ import (
 	"github.com/muesli/reflow/wordwrap"
 	"github.com/muesli/reflow/wrap"
 
+	"coop/internal/agent"
 	"coop/internal/fleet"
 	"coop/internal/hub"
 	"coop/internal/work"
@@ -76,7 +77,9 @@ type Model struct {
 	// transcripts reads session transcripts for the stat column; a field
 	// rather than a concrete type so tests can substitute one.
 	transcripts func(sessionID, cwd string) (hub.TranscriptStats, bool)
-	statCol     statColumn
+	// codexTranscripts is transcripts' counterpart for Codex panes.
+	codexTranscripts func(sessionID, cwd string) (hub.TranscriptStats, bool)
+	statCol          statColumn
 
 	panes      []hub.Pane
 	hubNames   []string // hub sessions seen by the last poll (incl. our own)
@@ -109,6 +112,8 @@ type Model struct {
 
 	confirmLaunch     string // waiting or parked card slug armed for launch; "" = disarmed
 	confirmLaunchRepo string // the repo that card lives in
+	confirmAgent      string // card slug awaiting a choice of agent; "" = disarmed
+	confirmAgentRepo  string // the repo that card lives in
 
 	focused  bool // nav pane holds terminal focus; drives the frame colour
 	showHelp bool // ? pressed; footer shows the full key list
@@ -123,7 +128,12 @@ type Model struct {
 	repoPath       string // path typed into that prompt
 	pendingSession string // session to auto-select when it appears
 	focusPending   bool   // focus the preview once it shows the new session
-	claudeCmd      string
+	// agents holds the start command of each installed agent; agent is
+	// the picker's remembered choice, kept across openings.
+	agents agent.Set
+	agent  agent.Kind
+	// wrapCodex is toolboxCmd's counterpart for Codex sessions.
+	wrapCodex func(dir, cmd string) string
 	// toolboxCmd wraps a new session's command with the repo's shim
 	// directory on PATH. Injected so the Model itself stays free of
 	// container knowledge, and nil-safe so every existing test can pass
@@ -179,13 +189,34 @@ func New(tm hub.Tmux, allowed []string, hubSession, socket, selfPane string,
 		toolboxCmd = func(_, cmd string) string { return cmd }
 	}
 	return Model{tmux: tm, allowed: allowed, hubSession: hubSession,
-		socket: socket, selfPane: selfPane, claudeCmd: claudeCmd,
+		socket: socket, selfPane: selfPane,
+		agents: agent.Set{Claude: claudeCmd}, agent: agent.Claude,
 		toolboxCmd: toolboxCmd,
 		loadRepos:  loadRepos, addRepo: addRepo, done: hub.NewDoneTracker(doneTTL, tm),
-		notify:      hub.NewNotifyTracker(tm),
-		transcripts: hub.DefaultTranscripts().Stats,
-		now:         time.Now,
-		focused:     true, width: 80, height: 24}
+		notify:           hub.NewNotifyTracker(tm),
+		transcripts:      hub.DefaultTranscripts().Stats,
+		codexTranscripts: hub.DefaultCodexTranscripts().Stats,
+		now:              time.Now,
+		focused:          true, width: 80, height: 24}
+}
+
+// WithAgents replaces the installed agents New assumed (Claude alone).
+// A nil wrapCodex leaves a Codex command as it is.
+func (m Model) WithAgents(set agent.Set, wrapCodex func(dir, cmd string) string) Model {
+	if wrapCodex == nil {
+		wrapCodex = func(_, cmd string) string { return cmd }
+	}
+	m.agents, m.wrapCodex, m.agent = set, wrapCodex, set.Default()
+	return m
+}
+
+// pickedAgent is the remembered choice, or the default when it is not
+// installed.
+func (m Model) pickedAgent() agent.Kind {
+	if slices.Contains(m.agents.Kinds(), m.agent) {
+		return m.agent
+	}
+	return m.agents.Default()
 }
 
 // LivePane is the live preview pane's id ("" if none) — main kills it on
@@ -207,9 +238,9 @@ func tick() tea.Cmd {
 func (m Model) poll() tea.Cmd {
 	tm, hubSession, live := m.tmux, m.hubSession, m.livePane
 	done, notify, liveTarget := m.done, m.notify, m.liveTarget
-	transcripts := m.transcripts
+	transcripts, codexTranscripts := m.transcripts, m.codexTranscripts
 	if m.statCol == statColOff {
-		transcripts = nil // nobody is looking; don't touch the filesystem
+		transcripts, codexTranscripts = nil, nil // nobody is looking; don't touch the filesystem
 	}
 	selected, lastTitle := m.selectedID, m.liveTitle
 	// In work mode the preview follows the card, not the session list:
@@ -240,7 +271,7 @@ func (m Model) poll() tea.Cmd {
 				hubs = append(hubs, p.Session)
 			}
 		}
-		hub.AttachTranscriptStats(panes, transcripts)
+		hub.AttachTranscriptStats(panes, transcripts, codexTranscripts)
 		hub.DeriveStatuses(panes)
 		for _, p := range notify.Apply(panes) {
 			hub.NotifySend(p.Session, cleanTitle(p.Title))
@@ -846,7 +877,7 @@ func (m Model) handleMouse(msg tea.MouseMsg) (tea.Model, tea.Cmd) {
 		borderCmd = m.setBorderCmd(false)
 	}
 	if m.confirmQuit || m.confirmKillAll > 0 || m.confirmKill != "" ||
-		m.workAdding || m.confirmDone != "" || m.confirmDrop != "" || m.confirmLaunch != "" {
+		m.workAdding || m.confirmDone != "" || m.confirmDrop != "" || m.confirmLaunch != "" || m.confirmAgent != "" {
 		return m, borderCmd
 	}
 	if m.workMode {
@@ -951,6 +982,11 @@ func (m Model) handleKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 			} else {
 				m.picking = false
 			}
+		case "tab":
+			if ks := m.agents.Kinds(); len(ks) > 1 {
+				i := slices.Index(ks, m.pickedAgent())
+				m.agent = ks[(i+1)%len(ks)]
+			}
 		case "up":
 			if m.repoIdx > 0 {
 				m.repoIdx--
@@ -1026,7 +1062,33 @@ func (m Model) handleKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 			return m, nil
 		}
 		if c, ok := m.findCard(repo, slug); ok {
-			return m.launchCard(c, repo, true)
+			return m.launchCard(c, repo, true, "")
+		}
+		return m, nil
+	}
+
+	// Armed agent choice: c or x picks, enter takes the remembered one;
+	// anything else disarms and is swallowed. Re-read from the latest scan.
+	if m.confirmAgent != "" {
+		repo, slug := m.confirmAgentRepo, m.confirmAgent
+		m.confirmAgent, m.confirmAgentRepo = "", ""
+		var kind agent.Kind
+		switch msg.String() {
+		case "c":
+			kind = agent.Claude
+		case "x":
+			kind = agent.Codex
+		case "enter":
+			kind = m.pickedAgent()
+		default:
+			return m, nil
+		}
+		if !slices.Contains(m.agents.Kinds(), kind) {
+			return m, nil
+		}
+		m.agent = kind
+		if c, ok := m.findCard(repo, slug); ok {
+			return m.launchCard(c, repo, true, kind)
 		}
 		return m, nil
 	}
@@ -1123,6 +1185,10 @@ func (m Model) handleKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 			return m, m.focusCmd()
 		}
 	case "n":
+		if len(m.agents.Kinds()) == 0 {
+			m.actionErr = "neither claude nor codex is on PATH"
+			return m, nil
+		}
 		if m.loadRepos == nil {
 			m.actionErr = "no repos configured"
 			return m, nil
@@ -1150,13 +1216,27 @@ func (m Model) handleKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 			m.actionErr = "no session id to duplicate (hooks off?)"
 			return m, nil
 		}
+		if p.Agent == agent.Codex {
+			if m.agents.Codex == "" {
+				m.actionErr = "codex is not on PATH"
+				return m, nil
+			}
+			name := hub.NextSessionName(m.sessionNames(), p.Path)
+			m.pendingSession = name
+			return m, m.newSessionCmd(agent.Codex, name, p.Path,
+				hub.CodexForkCommand(m.agents.Codex, p.Claude.SessionID), "", "")
+		}
+		if m.agents.Claude == "" {
+			m.actionErr = "claude is not on PATH"
+			return m, nil
+		}
 		// session_path, not the hook's cwd: resume finds the transcript
 		// by the directory claude was launched in, and the toolbox keys
 		// on the repo — both are where coop started the session.
 		name := hub.NextSessionName(m.sessionNames(), p.Path)
 		m.pendingSession = name
-		return m, m.newSessionCmd(name, p.Path,
-			hub.ForkCommand(m.claudeCmd, p.Claude.SessionID), "", "")
+		return m, m.newSessionCmd(agent.Claude, name, p.Path,
+			hub.ForkCommand(m.agents.Claude, p.Claude.SessionID), "", "")
 	case "x":
 		if i := m.indexOf(m.selectedID); i >= 0 {
 			m.confirmKill = m.panes[i].Session
@@ -1305,22 +1385,26 @@ func (m Model) sessionNames() []string {
 // session has no client to size it and would default to 80x24, showing
 // tiny in the preview. Best-effort: 0,0 falls back to tmux's default.
 func (m Model) createCmd(name, dir string) tea.Cmd {
-	return m.newSessionCmd(name, dir, m.claudeCmd, "", "")
+	kind := m.pickedAgent()
+	return m.newSessionCmd(kind, name, dir, m.agents.Command(kind), "", "")
 }
 
-// newSessionCmd is createCmd with the base claude command supplied, for
-// a duplicate's resume flags or a card's prompt, and the work-store card
+// newSessionCmd is createCmd with the base command supplied, for a
+// duplicate's resume flags or a card's prompt, and the work-store card
 // the session is launched on and its step ("" for none) tagged onto its
-// pane.
-func (m Model) newSessionCmd(name, dir, cmd, card, step string) tea.Cmd {
+// pane. The kind picks the wrapper the command goes through.
+func (m Model) newSessionCmd(kind agent.Kind, name, dir, cmd, card, step string) tea.Cmd {
 	tm, live := m.tmux, m.livePane
 	wrap := m.toolboxCmd
+	if kind == agent.Codex && m.wrapCodex != nil {
+		wrap = m.wrapCodex
+	}
 	return func() tea.Msg {
 		w, h := 0, 0
 		if live != "" {
 			w, h, _ = tm.PaneSize(live)
 		}
-		if _, err := fleet.Start(tm, name, dir, wrap(dir, cmd), card, step, w, h); err != nil {
+		if _, err := fleet.Start(tm, name, dir, wrap(dir, cmd), kind, card, step, w, h); err != nil {
 			return createdMsg{err: err}
 		}
 		return createdMsg{}
@@ -1471,6 +1555,11 @@ func statText(p hub.Pane, col statColumn) string {
 // "o4.8". Anything unrecognized falls back to its first id segment, so a
 // model released after this code still shows something.
 func modelBadge(model string) string {
+	if rest, ok := strings.CutPrefix(model, "gpt-"); ok {
+		if num := firstSegment(rest); num != "" {
+			return "g" + num
+		}
+	}
 	rest, ok := strings.CutPrefix(model, "claude-")
 	if !ok {
 		if model == "" {
@@ -1583,6 +1672,11 @@ func cleanTitle(title string) string {
 		}
 		title = title[size:]
 	}
+	for _, p := range []string{"[ ! ] Action Required | ", "[ . ] Action Required | "} {
+		if rest, ok := strings.CutPrefix(title, p); ok {
+			return rest
+		}
+	}
 	return title
 }
 
@@ -1679,8 +1773,12 @@ func (m Model) viewNav() string {
 		if isFinished(p) {
 			st, glyph = finishedStyle, finishedGlyph
 		}
-		line := pad(st.Render(glyph+"  "+
-			truncate(cleanTitle(p.Title), titleWidth)), titleWidth+4) +
+		title, tag := truncate(cleanTitle(p.Title), titleWidth), ""
+		if p.Agent == agent.Codex && m.width >= navWidth {
+			tag = "codex"
+			title = pad(truncate(cleanTitle(p.Title), titleWidth-len(tag)-1), titleWidth-len(tag))
+		}
+		line := pad(st.Render(glyph+"  "+title)+footStyle.Render(tag), titleWidth+4) +
 			age(p.Since())
 		if m.statCol != statColOff {
 			line = pad(line, navWidth-6) + footStyle.Render(statText(p, m.statCol))
@@ -1723,8 +1821,14 @@ func (m Model) filteredRepos() []string {
 }
 
 // pickerHeadLines is the prompt line plus the blank under it — the fixed
-// top of the picker body, above both the list and the add row.
-const pickerHeadLines = 2
+// top of the picker body, above both the list and the add row — and the
+// provider line above them when there is a choice to show.
+func (m Model) pickerHeadLines() int {
+	if len(m.agents.Kinds()) > 1 {
+		return 3
+	}
+	return 2
+}
 
 // pickerRows is the picker body's geometry, shared by the draw and the
 // click map so what you click is always what you see. Repos take two
@@ -1741,6 +1845,7 @@ type pickerRows struct {
 // pickerLayout lays the body out for avail lines of room.
 func (m Model) pickerLayout(avail int) pickerRows {
 	repos := m.filteredRepos()
+	head := m.pickerHeadLines()
 	l := pickerRows{repos: repos}
 	if len(repos) == 0 {
 		// With no repos at all the head already says so; "no matches"
@@ -1749,13 +1854,13 @@ func (m Model) pickerLayout(avail int) pickerRows {
 			l.note = "no matches"
 			l.addLine++
 		}
-		l.addLine += pickerHeadLines + 1
+		l.addLine += head + 1
 		return l
 	}
 	// The head, the blank above the add row and the add row itself are
 	// fixed; the list gets whatever is left.
 	fit := len(repos)
-	if room := avail - pickerHeadLines - 2; room < 2*fit {
+	if room := avail - head - 2; room < 2*fit {
 		fit = max(room/2, 0)
 	}
 	if fit < len(repos) {
@@ -1767,7 +1872,7 @@ func (m Model) pickerLayout(avail int) pickerRows {
 		}
 	}
 	l.repos = repos[l.start : l.start+fit]
-	l.addLine = pickerHeadLines + 2*fit + 1
+	l.addLine = head + 2*fit + 1
 	return l
 }
 
@@ -1780,10 +1885,11 @@ func (m Model) pickerRowAt(y int) int {
 	if line == l.addLine {
 		return len(m.filteredRepos())
 	}
-	if line < pickerHeadLines || l.note != "" {
+	head := m.pickerHeadLines()
+	if line < head || l.note != "" {
 		return -1
 	}
-	if i := (line - pickerHeadLines) / 2; i < len(l.repos) {
+	if i := (line - head) / 2; i < len(l.repos) {
 		return l.start + i
 	}
 	return -1
@@ -1808,8 +1914,11 @@ func (m Model) pickerHints() string {
 	if m.repoIdx >= len(m.filteredRepos()) {
 		enter = "enter add repo"
 	}
-	return flowHints([]string{"type to filter", "↑/↓ select", enter, esc},
-		m.width-4)
+	hints := []string{"type to filter", "↑/↓ select", enter, esc}
+	if len(m.agents.Kinds()) > 1 {
+		hints = append(hints[:3:3], "tab agent", esc)
+	}
+	return flowHints(hints, m.width-4)
 }
 
 func (m Model) viewPicker(avail int) string {
@@ -1818,6 +1927,20 @@ func (m Model) viewPicker(avail int) string {
 		b.WriteString(footStyle.Render("add repo: ") + m.repoPath + "▌\n\n")
 		b.WriteString(footStyle.Render("~/src/repo or /abs/path") + "\n")
 		return b.String()
+	}
+	if ks := m.agents.Kinds(); len(ks) > 1 {
+		b.WriteString(footStyle.Render("with "))
+		for i, k := range ks {
+			if i > 0 {
+				b.WriteString("  ")
+			}
+			if k == m.pickedAgent() {
+				b.WriteString(titleStyle.Render("[" + string(k) + "]"))
+			} else {
+				b.WriteString(footStyle.Render(string(k)))
+			}
+		}
+		b.WriteString(footStyle.Render("   tab switches") + "\n")
 	}
 	switch {
 	case m.repoFilter != "":
@@ -1851,6 +1974,9 @@ func (m Model) viewFooter() string {
 	inner := m.width - 4 // frame() draws "│ " and " │"
 	if m.confirmLaunch != "" {
 		return viewConfirm(inner, m.launchQuestion(), "y launch", "esc cancel")
+	}
+	if m.confirmAgent != "" {
+		return viewConfirm(inner, m.agentQuestion(), m.agentKeys()...)
 	}
 	if m.confirmDrop != "" {
 		return viewConfirm(inner, m.dropQuestion(), "y drop", "esc cancel")

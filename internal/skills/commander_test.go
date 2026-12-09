@@ -22,7 +22,8 @@ func TestCommanderSkill(t *testing.T) {
 		"coop work status", "coop work sessions", "coop work watch", "coop work claims",
 		"coop work ls", "coop work round", "round.md", "/loop 30m",
 		"your turn", "in the background", "review plan", "running",
-		"plan-review", "stopped", "no round", "overlaps", "4 hours", "## Heartbeat"} {
+		"plan-review", "stopped", "no round", "overlaps", "4 hours", "## Heartbeat",
+		"--agent codex", "sdd codex"} {
 		if !strings.Contains(skill, w) {
 			t.Errorf("SKILL.md is missing %q", w)
 		}

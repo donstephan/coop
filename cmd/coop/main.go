@@ -15,9 +15,11 @@ import (
 
 	tea "github.com/charmbracelet/bubbletea"
 
+	"coop/internal/agent"
 	"coop/internal/config"
 	"coop/internal/hub"
 	"coop/internal/skills"
+	"coop/internal/toolbox"
 	"coop/internal/tui"
 	"coop/internal/work"
 )
@@ -100,7 +102,7 @@ func tmuxDefaults() [][]string {
 // overrides (config.json "tmux", split into words — last wins) are
 // chained before new-session so the hub pane itself is born under them;
 // -f /dev/null keeps the user's personal tmux.conf off this socket.
-func createArgv(self, socket, cmds, cfgPath, claudeCmd, doneTTL string, hooks, plugin bool, overrides [][]string, name string) []string {
+func createArgv(self, socket, cmds, cfgPath, claudeCmd, codexCmd, doneTTL string, hooks, plugin bool, overrides [][]string, name string) []string {
 	argv := []string{"tmux", "-L", socket, "-f", os.DevNull, "start-server"}
 	for _, c := range tmuxDefaults() {
 		argv = append(append(argv, ";"), c...)
@@ -110,7 +112,8 @@ func createArgv(self, socket, cmds, cfgPath, claudeCmd, doneTTL string, hooks, p
 	}
 	return append(argv, ";", "new-session", "-d", "-s", name,
 		self, "-socket", socket, "-allowed-cmds", cmds,
-		"-config", cfgPath, "-claude-cmd", claudeCmd, "-done-ttl", doneTTL,
+		"-config", cfgPath, "-claude-cmd", claudeCmd,
+		"-codex-cmd", codexCmd, "-done-ttl", doneTTL,
 		"-hooks="+strconv.FormatBool(hooks),
 		"-plugin="+strconv.FormatBool(plugin),
 		";", "set-option", "-t", name+":", hub.HubMarker, "1")
@@ -147,7 +150,7 @@ func nextHubName(sessions []hub.SessionInfo) string {
 // launchIntoTmux puts this terminal into a hub session and never
 // returns on success: reattach a detached hub if one exists, else
 // create a fresh one (retrying past name races) and attach to it.
-func launchIntoTmux(tm *hub.ExecTmux, socket, cmds, cfgPath, claudeCmd, doneTTL string, hooks, plugin bool, overrides [][]string) error {
+func launchIntoTmux(tm *hub.ExecTmux, socket, cmds, cfgPath, claudeCmd, codexCmd, doneTTL string, hooks, plugin bool, overrides [][]string) error {
 	tmuxBin, err := exec.LookPath("tmux")
 	if err != nil {
 		return fmt.Errorf("tmux not found in PATH: %w", err)
@@ -166,7 +169,7 @@ func launchIntoTmux(tm *hub.ExecTmux, socket, cmds, cfgPath, claudeCmd, doneTTL 
 		// new-session fails with "duplicate session" — re-list and retry.
 		for tries := 0; ; tries++ {
 			name = nextHubName(sessions)
-			argv := createArgv(self, socket, cmds, cfgPath, claudeCmd,
+			argv := createArgv(self, socket, cmds, cfgPath, claudeCmd, codexCmd,
 				doneTTL, hooks, plugin, overrides, name)
 			out, err := exec.Command(argv[0], argv[1:]...).CombinedOutput()
 			if err == nil {
@@ -188,7 +191,7 @@ func main() {
 	// The hook subcommand is Claude Code calling home on every event;
 	// it must stay silent and fast, so it bypasses everything.
 	if isHookCmd(os.Args[1:]) {
-		os.Exit(runHookCLI(os.Stdin, os.Stdout, os.Getenv))
+		os.Exit(runHookCLI(os.Args[1:], os.Stdin, os.Stdout, os.Getenv))
 	}
 
 	// The shim's target, called once per shimmed command. Dispatched
@@ -221,6 +224,8 @@ func main() {
 		"config.json listing repos for the new-session picker")
 	claudeCmd := flag.String("claude-cmd", envOr("COOP_CLAUDE_CMD", "claude"),
 		"command run in sessions created from the picker")
+	codexCmd := flag.String("codex-cmd", envOr("COOP_CODEX_CMD", "codex"),
+		"command run in Codex sessions created from the picker (off disables Codex)")
 	doneTTL := flag.String("done-ttl", envOr("COOP_DONE_TTL", "5m"),
 		"how long a finished session shows done before decaying to idle (0 disables)")
 	hooksEnv := envOr("COOP_HOOKS", "1")
@@ -250,7 +255,7 @@ func main() {
 			os.Exit(1)
 		}
 		// launchIntoTmux ends in exec on success — reaching here is failure.
-		err = launchIntoTmux(tm, *socket, *cmds, *configPath, *claudeCmd,
+		err = launchIntoTmux(tm, *socket, *cmds, *configPath, *claudeCmd, *codexCmd,
 			*doneTTL, *hooks, *plugin, overrides)
 		fmt.Fprintln(os.Stderr, "coop:", err)
 		os.Exit(1)
@@ -347,12 +352,26 @@ func main() {
 		globalSettings: globalSettings,
 		pluginDir:      pluginDir,
 		toolboxCmd:     toolboxCmd,
+		codexGrants: func(repo string) string {
+			return toolbox.CodexGrantsEnv(passwdHome(), repo)
+		},
 		settingsFor: func(repo, exe string) string {
 			return sessionSettingsPath(passwdHome(), repo, exe, pluginDir)
 		},
 	}
+	agents := agent.Detect(*claudeCmd, *codexCmd, exec.LookPath)
+	if agents.Codex != "" && *plugin {
+		skipped, werr := skills.WriteCodexSkills(passwdHome())
+		for _, p := range skipped {
+			fmt.Fprintf(os.Stderr, "coop: codex skills: %s is not coop's, left alone\n", p)
+		}
+		if werr != nil {
+			fmt.Fprintln(os.Stderr, "coop: codex skills:", werr)
+		}
+	}
 	m := tui.New(tm, splitCmds(*cmds), hubSession, *socket,
 		os.Getenv("TMUX_PANE"), *claudeCmd, launch.command, loadRepos, addRepo, ttl).
+		WithAgents(agents, launch.codex).
 		WithWork(&tui.WorkStore{
 			Boards: work.Boards,
 			Add: func(repo, text string) error {

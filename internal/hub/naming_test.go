@@ -53,3 +53,9 @@ func TestUniqueSessionName(t *testing.T) {
 		t.Errorf("got %q", got)
 	}
 }
+
+func TestCodexForkCommand(t *testing.T) {
+	if got, want := CodexForkCommand("codex", "a'b"), `codex fork 'a'\''b'`; got != want {
+		t.Errorf("CodexForkCommand = %q, want %q", got, want)
+	}
+}

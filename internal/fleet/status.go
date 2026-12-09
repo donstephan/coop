@@ -168,6 +168,15 @@ func ReadStatus(tm Tmux, repo string) (Status, bool, error) {
 	return Build(r, cards, sessions), true, nil
 }
 
+// agentSuffix names the provider after the step only when the round does,
+// so a round of plain lines prints exactly what it always did.
+func agentSuffix(e Entry) string {
+	if e.Agent == "" {
+		return ""
+	}
+	return " " + string(e.Agent)
+}
+
 // FormatStatus is the tab-separated form `coop work status` prints.
 func FormatStatus(s Status, now time.Time) []string {
 	out := []string{"round\tlimit " + strconv.Itoa(s.Limit) +
@@ -181,7 +190,7 @@ func FormatStatus(s Status, now time.Time) []string {
 			}
 		}
 		line := strconv.Itoa(l.Pos) + "\t" + string(l.Disposition) + "\t" +
-			l.Entry.Slug + "\t" + l.Entry.Step + "\t" + stage
+			l.Entry.Slug + "\t" + l.Entry.Step + agentSuffix(l.Entry) + "\t" + stage
 		if l.Session != nil {
 			line += "\t" + l.Session.Name + " " + l.Session.Status + " " + Age(now.Sub(l.Session.Since))
 		}

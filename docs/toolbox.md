@@ -304,6 +304,55 @@ A repo that already has its own `Bash(...)` rules committed keeps them.
 before the toolbox, they're yours to keep or remove, and they carry the caveat
 above.
 
+### Codex sessions
+
+Codex has no per-session settings file, so there is no list to inject. coop
+puts the repo's granted commands in the environment of the command that
+launches the session, and `coop hook` answers Codex's permission request
+from that. The list is fixed there: neither an edit to `.coop/toolbox.json`
+nor a later launch changes what a running session may do.
+
+**Editing `.coop/toolbox.json` or `.coop/tools.Dockerfile` makes that
+session's toolbox commands ask until it is restarted.** Both files are in
+your repo and are read each time a shim runs, so otherwise a session could
+pick its own mounts and then run an approved command with them.
+
+**An approved command runs outside Codex's sandbox, and the container does
+not contain it.** Codex's sandbox blocks unix sockets, so `docker` and `tmux`
+fail inside it, and a shim cannot work there. The session is told to ask for
+escalated permissions on the first try; coop approves that request for a
+granted command and Codex then runs it unsandboxed. Every toolbox container
+shares the host's `/tmp`, where coop's tmux socket lives, so anything run
+there can run commands on the host. Approving a toolbox command trusts it
+with your account, exactly as in a Claude session, and `go test` runs
+whatever is in the tree. On Codex that gives up a protection it has by
+default. If that is not what you want, leave `"allow"` off and Codex asks
+every time.
+
+A command is approved only when all of these hold. Otherwise nothing is
+printed and the dialog appears as usual.
+
+- It is one plain command: words and quoted strings. A pipe, `&&`, `;`, a
+  redirect, `$VAR`, a glob, a leading `VAR=`, a newline or a path in front of
+  the name (`/usr/bin/go`) is never approved. `go test ./... | tail -1` asks.
+- Its leading words match a command the session was launched with, or it is
+  exactly `coop work finished`, `coop work sessions` or `coop work status`.
+  The other `coop work` verbs run inside the sandbox unasked when they only
+  touch files in the repo, and ask when they need out of it.
+- For a toolbox command, the session's `PATH` really resolves that name to
+  the repo's shim, neither file above has changed since launch, and the
+  toolbox is still on: switched off in `config.json`, or a `config.json` that
+  no longer parses, makes the shim run the host's copy, so those ask.
+- For the three `coop work` verbs, the first `coop` on the hook's `PATH` is
+  the running binary, so a `coop` planted in a directory the session can write
+  ahead of it asks instead of running.
+
+The `PATH` check reads the session's own, so a Codex config that changes
+`PATH` for commands — a project's `.codex/config.toml`, or your own — would
+defeat it: the check would pass while the command ran the host's copy. coop passes
+`allow_login_shell=false` so your shell startup files cannot do this, and
+the cost is that nothing they add is there for Codex's commands.
+
 ## Networks and host paths: `.coop/toolbox.json`
 
 Besides `commands` above, two things a Dockerfile can't state:

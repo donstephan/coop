@@ -4,14 +4,17 @@ package main
 import (
 	"errors"
 	"os"
+	"os/exec"
 	"os/user"
 	"path/filepath"
 	"syscall"
 	"time"
 
+	"coop/internal/agent"
 	"coop/internal/fleet"
 	"coop/internal/hub"
 	"coop/internal/skills"
+	"coop/internal/toolbox"
 	"coop/internal/work"
 )
 
@@ -43,6 +46,7 @@ func cliLauncher(home, exe string, toolboxCmd func(dir, cmd string) string) laun
 		settingsFor: func(repo, exe string) string {
 			return sessionSettingsPath(home, repo, exe, pluginDir)
 		},
+		codexGrants: func(repo string) string { return toolbox.CodexGrantsEnv(home, repo) },
 	}
 }
 
@@ -55,8 +59,11 @@ func cliConfigPath(home string) string {
 var (
 	fleetTmux          = func() fleet.Tmux { return &hub.ExecTmux{Socket: hookSocket(os.Getenv("TMUX"))} }
 	fleetLaunchOptions = realFleetLaunchOptions
-	fleetHome          = passwdHome
-	fleetSleep         = time.Sleep
+	// fleetAgents is which agents are installed. The caller's PATH can only
+	// choose between two fixed commands, never name one.
+	fleetAgents = func() agent.Set { return agent.Detect("claude", "codex", exec.LookPath) }
+	fleetHome   = passwdHome
+	fleetSleep  = time.Sleep
 )
 
 // passwdHome is the password database's home, falling back to $HOME only
@@ -71,14 +78,14 @@ func passwdHome() string {
 }
 
 // realFleetLaunchOptions resolves home through fleetHome and the
-// claude command to plain "claude": nothing the calling session's
+// agent command to plain "claude" or "codex": nothing the calling session's
 // environment says may choose what a launch runs. It writes the plugin and
 // settings files, so only fleet.Launch calls it, and only once a launch has
 // passed every refusal. Of the other fleet verbs, round and watch create
 // .coop/commander/ (with its .gitignore, and a commander/ line in
 // .coop/.dockerignore) and watch its lock in it; sessions and a refused
 // launch write nothing.
-func realFleetLaunchOptions() fleet.LaunchOptions {
+func realFleetLaunchOptions(kind agent.Kind) fleet.LaunchOptions {
 	home := fleetHome()
 	exe, err := os.Executable()
 	if err != nil {
@@ -88,7 +95,14 @@ func realFleetLaunchOptions() fleet.LaunchOptions {
 	if err != nil {
 		tb = nil
 	}
-	return fleet.LaunchOptions{ClaudeCmd: "claude", Wrap: cliLauncher(home, exe, tb).command}
+	l := cliLauncher(home, exe, tb)
+	if kind == agent.Codex {
+		// A link that cannot be made is skipped, not fatal: the session
+		// still starts and merely lacks that skill.
+		_, _ = skills.WriteCodexSkills(home)
+		return fleet.LaunchOptions{Agent: agent.Codex, Cmd: "codex", Wrap: l.codex}
+	}
+	return fleet.LaunchOptions{Agent: agent.Claude, Cmd: "claude", Wrap: l.command}
 }
 
 // errWatchRunning says another `coop work watch` holds the repo's lock.

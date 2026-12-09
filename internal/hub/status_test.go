@@ -192,3 +192,41 @@ func TestDeriveStatusesTitleFallback(t *testing.T) {
 			panes[0].Status, panes[1].Status)
 	}
 }
+
+func TestStatusForCodexTitle(t *testing.T) {
+	for title, want := range map[string]Status{
+		"[ ! ] Action Required | fix valve | sprocket-v2": StatusNeedsInput,
+		"[ . ] Action Required | fix valve | sprocket-v2": StatusNeedsInput,
+		"Action Required emails | sprocket-v2":            StatusIdle,
+		"⠋ Action Required emails | sprocket-v2":          StatusWorking,
+		"fix valve | sprocket-v2":                         StatusIdle,
+	} {
+		if got := StatusFor(Pane{Title: title}); got != want {
+			t.Errorf("StatusFor(%q) = %v, want %v", title, got, want)
+		}
+	}
+}
+
+// Codex's own ask title beats a published idle, since answering one of two
+// subagents' dialogs publishes idle with the other still open. Only that
+// title: a Claude bell leaves an idle row idle.
+func TestStatusForCodexAskOverridesIdle(t *testing.T) {
+	idle := &ClaudeState{Status: "idle"}
+	cases := []struct {
+		name string
+		pane Pane
+		want Status
+	}{
+		{"ask title", Pane{Title: "[ ! ] Action Required | fix valve", Claude: idle}, StatusNeedsInput},
+		{"other ask title", Pane{Title: "[ . ] Action Required | fix valve", Claude: idle}, StatusNeedsInput},
+		{"topic that says it", Pane{Title: "Action Required emails", Claude: idle}, StatusIdle},
+		{"bell", Pane{Title: "✻ coop", Bell: true, Claude: idle}, StatusIdle},
+		{"bell emoji", Pane{Title: "🔔 coop", Claude: idle}, StatusIdle},
+		{"ask on a busy row", Pane{Title: "[ ! ] Action Required | x", Claude: &ClaudeState{Status: "busy"}}, StatusNeedsInput},
+	}
+	for _, c := range cases {
+		if got := StatusFor(c.pane); got != c.want {
+			t.Errorf("%s: %v, want %v", c.name, got, c.want)
+		}
+	}
+}
