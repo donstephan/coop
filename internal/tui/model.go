@@ -1624,6 +1624,9 @@ func truncate(s string, n int) string {
 	if len(r) <= n {
 		return s
 	}
+	if n <= 0 {
+		return ""
+	}
 	return string(r[:n-1]) + "…"
 }
 
@@ -1633,6 +1636,9 @@ func truncateMid(s string, n int) string {
 	r := []rune(s)
 	if len(r) <= n {
 		return s
+	}
+	if n <= 0 {
+		return ""
 	}
 	head := (n - 1) / 2
 	return string(r[:head]) + "…" + string(r[len(r)-(n-1-head):])

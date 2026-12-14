@@ -1874,3 +1874,22 @@ func TestLaunchClickInertWhileAskingAgent(t *testing.T) {
 		t.Errorf("click while asking: armed=%q focus=%v", m.confirmAgent, m.workFocus)
 	}
 }
+
+// The frame between workOpenMsg and the resize landing draws the wide
+// layout at the session nav's width, where a card's right-hand text can
+// leave the slug no columns at all.
+func TestWorkViewBeforeResizeLands(t *testing.T) {
+	m := workModel(&fakeTmux{panes: testPanes()}, nil)
+	m.width, m.height = navWidth, 40
+	m.boards = []work.RepoBoard{{Repo: "/home/user/sprocket-v2", Cards: []work.Card{
+		{Slug: "2026-12-01-toolbox-v2", Stage: work.StagePlanned},
+		{Slug: "2026-12-01-revisit-shim", Stage: work.StageInbox,
+			After: "2026-12-01-toolbox-v2-follow-up", Waiting: true},
+	}}}
+	next, _ := m.Update(workOpenMsg{cols: 250})
+	for w := 0; w <= workNavMax; w++ {
+		m := next.(Model)
+		m.width = w
+		m.View()
+	}
+}
