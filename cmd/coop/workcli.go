@@ -24,7 +24,8 @@ func isWorkCmd(args []string) bool {
 }
 
 func workUsage(w io.Writer) {
-	fmt.Fprintln(w, "usage: coop work <add|ls|path|done|rm|park|unpark|run|claims|ledger|launch|sessions|watch|round|finished|status|approve> [args]")
+	fmt.Fprintln(w, "usage: coop work <add|ls|path|done|rm|park|unpark|run|claims|ledger|launch|sessions|watch|round|finished|status|approve|note> [args]")
+	fmt.Fprintln(w, "       coop work note <slug> <text>")
 	fmt.Fprintln(w, "       coop work launch <slug> [--agent claude|codex]")
 	fmt.Fprintln(w, "       coop work ledger <add --files a,b [--slug s] summary|ls|close --subject s n...>")
 }
@@ -50,6 +51,7 @@ var workFlags = map[string]map[string]bool{
 	"round":    {},
 	"finished": {},
 	"approve":  {},
+	"note":     {},
 	"status":   {},
 	// The ledger's subverbs, dispatched as "ledger <sub>".
 	"ledger add":   {"files": true, "slug": true},
@@ -151,6 +153,8 @@ func runWorkCLI(args []string, cwd string, now func() time.Time, stdout, stderr 
 	switch verb {
 	case "add", "path", "rm", "park", "unpark", "run", "launch", "approve":
 		ok = len(pos) == 1
+	case "note":
+		ok = len(pos) == 2
 	case "done":
 		ok = len(pos) >= 1
 	case "ledger add":
@@ -249,6 +253,10 @@ func runWorkCLI(args []string, cwd string, now func() time.Time, stdout, stderr 
 		}
 	case "unpark":
 		if err := work.Unpark(repo, pos[0]); err != nil {
+			return fail(err)
+		}
+	case "note":
+		if err := work.Note(repo, pos[0], pos[1]); err != nil {
 			return fail(err)
 		}
 	case "run":

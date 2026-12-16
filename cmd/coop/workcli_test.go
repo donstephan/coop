@@ -736,3 +736,28 @@ func TestWorkCLISandboxedVerbsAsk(t *testing.T) {
 	other := strings.TrimSpace(mustWork(t, repo, "add", "Third"))
 	mustWork(t, repo, "rm", other)
 }
+
+func TestWorkCLINote(t *testing.T) {
+	repo := newWorkRepo(t)
+	slug := strings.TrimSpace(mustWork(t, repo, "add", "Footer stale"))
+
+	if got := mustWork(t, repo, "note", slug, "also stale in work mode"); got != "" {
+		t.Fatalf("note stdout = %q", got)
+	}
+	raw, err := os.ReadFile(filepath.Join(repo, ".coop", "work", slug, "task.md"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(raw) != "Footer stale\n\nalso stale in work mode\n" {
+		t.Fatalf("task.md = %q", raw)
+	}
+
+	if code, _, errs := runWork(t, repo, "note", "2026-12-01-nope", "x"); code != 1 || !strings.Contains(errs, "coop work:") {
+		t.Fatalf("note missing: exit %d, %q", code, errs)
+	}
+	for _, args := range [][]string{{"note"}, {"note", slug}, {"note", slug, "a", "b"}} {
+		if code, _, _ := runWork(t, repo, args...); code != 2 {
+			t.Errorf("%v: exit %d, want usage", args, code)
+		}
+	}
+}

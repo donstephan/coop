@@ -237,18 +237,34 @@ own**: a card is work your partner will later pick up cold, so they
 choose which of these become one. When you report the root cause — the
 same message that asks for the yes, where there is one — drop what is
 taste, speculation, or already covered by an open card (`coop work ls`),
-then list the rest numbered: what is wrong, with file:line; what it
-costs if left; and your recommendation, `card` or `skip`, with the
-reason in a few words. Ask which to file: numbers, `all`, `none`, or
-"as recommended". For each one they pick, run
+then group the rest by what would be picked up together — the same
+files, the same subsystem or one root cause, fixed in one sitting — so
+each item is a piece of work, not a finding: every card costs a session
+of its own. Related is not enough: a group your partner would want to
+park or finish half of is two items. A problem that belongs with a card
+`coop work ls` shows as `inbox` joins that card instead of becoming its
+sibling. List the items numbered: the work in a line; under it each
+problem — what is wrong, with file:line, and what it costs if left; and
+your recommendation, `card`, `note <slug>` (join that inbox card) or
+`skip`, with the reason in a few words. Ask which to file: numbers,
+`all`, `none`, or "as recommended". For each new card they pick, run
 
 ```bash
-coop work add "<what is wrong and where>"
+coop work add "<the work, in a line>"
 ```
 
-as its own Bash command — never inside `$(…)` or an `&&` chain — with
-`--from <slug>` when the session is working on a card, and tell them
-the slugs printed. One they turn down is dropped, not filed for later.
+with `--from <slug>` when the session is working on a card; it prints
+the new card's slug. Then, once per problem in it — and for an item
+joining an existing inbox card, this alone —
+
+```bash
+coop work note <slug> "<what is wrong and where>"
+```
+
+Each is its own Bash command on one line — never inside `$(…)` or an
+`&&` chain. `note` refuses a card past inbox; file that item as a card
+instead. Tell them the slugs filed or added to. One they turn down is
+dropped, not filed for later.
 With nothing to list, ask nothing. Inside a /coop:sdd run, report them
 as concerns instead; the run puts them to your partner when it ends.
 

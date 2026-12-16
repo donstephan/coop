@@ -399,7 +399,8 @@ func TestGrants(t *testing.T) {
 	want := []string{"coop work add", "coop work ls", "coop work path",
 		"coop work run", "coop work claims", "coop work ledger", "coop work unpark",
 		"coop work launch", "coop work sessions", "coop work watch", "coop work round",
-		"coop work finished", "coop work status", "coop work approve"}
+		"coop work finished", "coop work status", "coop work approve",
+		"coop work note"}
 	got := Grants()
 	if !reflect.DeepEqual(got, want) {
 		t.Fatalf("got %v", got)
@@ -523,5 +524,58 @@ func TestRoundFile(t *testing.T) {
 	}
 	if _, err := os.Stat(filepath.Join(repo, ".coop")); !os.IsNotExist(err) {
 		t.Fatalf("RoundFile created .coop: %v", err)
+	}
+}
+
+func TestNote(t *testing.T) {
+	repo := t.TempDir()
+	mkCard(t, repo, "alpha", "task.md")
+	task := filepath.Join(Root(repo), "alpha", "task.md")
+	writeFile(t, task, "from: beta\n\nFooter stale")
+
+	if err := Note(repo, "alpha", "  also stale in work mode, work.go:12\n"); err != nil {
+		t.Fatal(err)
+	}
+	if err := Note(repo, "alpha", "after: not a header down here"); err != nil {
+		t.Fatal(err)
+	}
+	want := "from: beta\n\nFooter stale\n\nalso stale in work mode, work.go:12\n\nafter: not a header down here\n"
+	if got := readFile(t, task); got != want {
+		t.Fatalf("task.md = %q", got)
+	}
+	// The card is still the card it was: a note never becomes its title.
+	if c, _ := Get(repo, "alpha"); c.Title != "Footer stale" || c.After != "" {
+		t.Fatalf("got title=%q after=%q", c.Title, c.After)
+	}
+
+	if err := Note(repo, "alpha", " \n"); err == nil {
+		t.Fatal("expected error for empty text")
+	}
+	if err := Note(repo, "missing", "x"); err == nil {
+		t.Fatal("expected error for a missing card")
+	}
+	if got := readFile(t, task); got != want {
+		t.Fatalf("task.md changed by a refused note: %q", got)
+	}
+}
+
+// Past inbox the card's design lives in spec.md or plan.md, which nothing
+// re-derives from task.md, so a note there would be read by nobody.
+func TestNoteRefusesDesignedCards(t *testing.T) {
+	repo := t.TempDir()
+	mkCard(t, repo, "spec", "task.md", "spec.md")
+	mkCard(t, repo, "plan", "task.md", "plan.md")
+	mkCard(t, repo, "impl", "task.md", "run/run.md")
+	mkCard(t, repo, "rev", "task.md", "run/review.md")
+	mkCard(t, repo, "fin", "task.md", "done.md")
+	for _, s := range []string{"spec", "plan", "impl", "rev", "fin"} {
+		task := filepath.Join(Root(repo), s, "task.md")
+		before := readFile(t, task)
+		if err := Note(repo, s, "more"); err == nil {
+			t.Errorf("%s: noted", s)
+		}
+		if got := readFile(t, task); got != before {
+			t.Errorf("%s: task.md = %q", s, got)
+		}
 	}
 }

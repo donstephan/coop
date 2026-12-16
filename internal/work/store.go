@@ -227,6 +227,35 @@ func Unpark(repo, slug string) error {
 	return nil
 }
 
+// Note appends text to an inbox card's task.md as a paragraph of its own,
+// so a finding that belongs with a card nobody has designed yet joins it
+// rather than becoming a sibling. Any later stage is refused: from spec.md
+// on the design lives in files nothing re-derives from task.md, so a note
+// there would be read by nobody.
+func Note(repo, slug, text string) error {
+	text = strings.TrimSpace(text)
+	if text == "" {
+		return errors.New("empty note text")
+	}
+	c, err := Get(repo, slug)
+	if err != nil {
+		return err
+	}
+	if c.Stage != StageInbox {
+		return fmt.Errorf("%s is %s; only an inbox card takes a note, so file this as a card of its own", slug, c.Stage)
+	}
+	path := filepath.Join(c.Dir, "task.md")
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		return err
+	}
+	sep := "\n"
+	if len(raw) > 0 && raw[len(raw)-1] != '\n' {
+		sep = "\n\n"
+	}
+	return appendFile(path, sep+text+"\n")
+}
+
 // RunDir is the card's machine-local run directory, created self-ignoring.
 func RunDir(repo, slug string) (string, error) {
 	c, err := Get(repo, slug)
@@ -348,13 +377,14 @@ func Claims(repo string) ([]Claim, error) {
 // is the human's call. `unpark` only brings one back. `status` is a read.
 // `approve` records a yes the session already acts on unprompted: it marks
 // itself finished on that same yes, and that mark releases the plan too.
+// `note` only adds a paragraph to a card `add` could have created.
 func Grants() []string {
 	return []string{
 		"coop work add", "coop work ls", "coop work path",
 		"coop work run", "coop work claims", "coop work ledger",
 		"coop work unpark", "coop work launch", "coop work sessions",
 		"coop work watch", "coop work round", "coop work finished",
-		"coop work status", "coop work approve",
+		"coop work status", "coop work approve", "coop work note",
 	}
 }
 

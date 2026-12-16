@@ -206,14 +206,23 @@ When it can't prove it, serialize — that is always correct.
    not fix and each concern in `progress.md` left open — and triage it
    yourself before your partner sees it. Merge duplicates, and drop
    outright anything that is taste, speculation, or already covered by
-   an open card (`coop work ls`). **File nothing yet**: a card is work
-   your partner will later pick up cold, so they choose which of these
-   become one. Write the survivors under a `## Follow-up candidates`
-   heading at the end of `RUN/progress.md`, as a numbered list (never
-   checkboxes), so they outlive this session if the question below goes
-   unanswered. Each item: what is wrong, with file:line; what it costs
-   if left; and your recommendation, `card` or `skip`, with the reason
-   in a few words.
+   an open card (`coop work ls`). Then group what is left by what would
+   be picked up together — the same files, the same subsystem or one
+   root cause, fixed in one sitting — so a candidate is a piece of
+   work, not a finding: every card costs a session of its own, and five
+   one-line cards cost five. Related is not enough: a group your
+   partner would want to park or finish half of is two candidates. A
+   finding that belongs with a card `coop work ls` shows as `inbox` is
+   a candidate to join that card, not to become its sibling. **File
+   nothing yet**: a card is work your partner will later pick up cold,
+   so they choose which of these become one. Write the candidates under
+   a `## Follow-up candidates` heading at the end of `RUN/progress.md`,
+   as a numbered list (never checkboxes), so they outlive this session
+   if the question below goes unanswered. Each item: the work in a
+   line; under it each finding — what is wrong, with file:line, and
+   what it costs if left; and your recommendation, `card`,
+   `note <slug>` (join that inbox card) or `skip`, with the reason in a
+   few words.
 5. Report to your human partner: the manifest, so they know exactly which
    paths this run touched; what changed; what the review found and
    fixed; and test status. **Never commit — they handle git
@@ -222,10 +231,18 @@ When it can't prove it, serialize — that is always correct.
    recommendation on each, and ask which to file: numbers, `all`,
    `none`, or "as recommended". Then wait — do not mark the session
    finished while the question is open, because it is not. On the
-   answer, run `coop work add "<finding, with file:line>" --from <slug>`
-   for each chosen item, one command per item, reword any your partner
-   corrected, and tell them the slugs printed. A candidate they turn
-   down is dropped, not filed for later.
+   answer, file each chosen candidate, every command on its own and on
+   one line. A new card is
+   `coop work add "<the work, in a line>" --from <slug>`, which prints
+   its slug, then one
+   `coop work note <new-slug> "<finding, with file:line>"` per finding,
+   so the card's title is the work and its body the findings. One
+   joining an existing card is just the
+   `coop work note <inbox-slug> "<finding, with file:line>"` lines.
+   `note` refuses a card past inbox; file that candidate as a card
+   instead. Reword any your partner corrected, and tell them the slugs
+   filed or added to. A candidate they turn down is dropped, not filed
+   for later.
 7. Mark this session finished, with one command run on its own:
    `coop work finished`. It tells coop's session list there is nothing
    left to do here; it touches nothing in the store, and your partner
@@ -250,8 +267,11 @@ revert files yourself.
 - Building a card or run path yourself, or calling `coop work` inside
   `$(…)` or an `&&` chain → run it on its own and use what it prints.
 - Dispatching a per-task reviewer → one review, at the end.
-- Running `coop work add` before your partner has picked from the
-  follow-up candidates → every card costs them a triage later; ask first.
+- Running `coop work add` or `coop work note` before your partner has
+  picked from the follow-up candidates → every card costs them a triage
+  later; ask first.
+- One candidate per review finding → findings fixed in one sitting are
+  one card.
 - Running the same covering command twice back-to-back with no edits in
   between (per-member wave runs, smoke + first gate on the same command)
   → one observed green is the gate; the second run buys nothing.

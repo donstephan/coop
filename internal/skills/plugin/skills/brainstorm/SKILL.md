@@ -305,15 +305,25 @@ to `/coop:plan` or `/coop:tdd` — put to your partner anything agreed as
 "later", or out of scope but still wanted. **File nothing on your own**:
 a card is work they will later pick up cold, so they choose which of
 these become one. Merge duplicates, leave out what an open card already
-covers (`coop work ls`), then list the rest numbered: what and why in a
-line, and your recommendation, `card` or `skip`, with the reason in a
-few words. Ask which to file: numbers, `all`, `none`, or "as
-recommended". Put the list in the same message as the design approval
-or hand-off question when one is still open, rather than a round of its
-own. For each one they pick, run
-`coop work add "<what and why>" --from <slug>` when this session has a
-card, plain `coop work add "<what and why>"` when it has none — one
-command per item — and say in a line what you filed. One they turn down
+covers (`coop work ls`), then group the rest by what would be picked up
+together — one feature, one subsystem, built in one sitting — so each
+item is a piece of work, not a bullet: every card costs a session of its
+own. Related is not enough: a group they would want to park or finish
+half of is two items. Something that belongs with a card `coop work ls`
+shows as `inbox` joins that card instead of becoming its sibling. List
+the items numbered: what and why in a line, the parts under it when it
+has several, and your recommendation, `card`, `note <slug>` (join that
+inbox card) or `skip`, with the reason in a few words. Ask which to
+file: numbers, `all`, `none`, or "as recommended". Put the list in the
+same message as the design approval or hand-off question when one is
+still open, rather than a round of its own. For each new card they
+pick, run `coop work add "<what and why>" --from <slug>` when this
+session has a card, plain `coop work add "<what and why>"` when it has
+none; it prints the new card's slug. Then, once per part of a card that
+has several — and for an item joining an existing inbox card, this
+alone — run `coop work note <slug> "<the part, in a line>"`. `note`
+refuses a card past inbox; file that item as a card instead. Say in a
+line what you filed or added to. One they turn down
 is dropped, not filed for later. With nothing to list, ask nothing. A
 non-goal nobody wants is never listed; it stays in the design.
 

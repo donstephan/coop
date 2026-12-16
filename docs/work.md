@@ -119,6 +119,7 @@ checkout). Outside any repo it says so and creates nothing.
 |---|---|
 | `coop work add "<text>" [--after S] [--from S] [--slug T]` | Create a card with `text` as its `task.md`; prints the slug. `--slug` is a topic to build the slug from (`gh shim` → `<today>-gh-shim`), for when the text is too long to make a good one; one already dated (`2026-11-28-gh-shim`) is used as given, with the usual `-2` suffix on a collision. A `--slug` that is empty, contains `/`, `\` or `..`, or starts with `.` is an error and nothing is written. |
 | `coop work ls [--json] [--all]` | The board: review, implementing, planned, specced, inbox (waiting cards last), each sorted by slug. Parked and done cards only with `--all`, parked ones after the rest and ending `[parked since <date>]`, done ones last. |
+| `coop work note <slug> "<text>"` | Append `text` to an inbox card's `task.md` as a paragraph of its own, so a related finding joins that card instead of becoming a sibling. The title stays the first line. Refused for any card past inbox: from `spec.md` on, nothing reads `task.md` back into the design. |
 | `coop work path <slug>` | Print the card's directory, nothing else. |
 | `coop work done <slug>... [--reason R]` | Write `done.md` for every slug. All are checked first, so one typo leaves none closed; an already-done card is left as it is. |
 | `coop work park <slug> [--reason R]` | Write `parked.md`. Refused for an implementing, review or done card; an already-parked card keeps its first date. |
@@ -216,9 +217,11 @@ way but fixes within its own files and leaves the ledger to the run.
    fresh subagent per task gated on its covering tests, and one review over
    the whole run at the end. Finishing deletes `run.md` (**review**), appends
    one ledger entry, and lists the review findings it chose not to fix as
-   numbered follow-up candidates, each with a `card` or `skip`
-   recommendation. It files only the ones you pick
-   (`coop work add --from <slug>`); the list is also kept at the end of
+   numbered follow-up candidates, grouped by what would be picked up
+   together rather than one per finding, each with a `card`,
+   `note <slug>` (add to that inbox card) or `skip` recommendation. It
+   files only the ones you pick (`coop work add --from <slug>`, then
+   `coop work note` per finding); the list is also kept at the end of
    `run/progress.md` in case you answer later.
 4. You review — `run/review.md` and `run/base/` are left on disk for exactly
    that — and `/coop:ledger close` marks the card done.
@@ -378,7 +381,8 @@ it, and it is called at a ledger close, where you are present anyway. `rm`
 prompts for the same reason and more: what it deletes is gone unless it was
 committed. `park` prompts because it too takes a card out of every session's
 view — a session that found a card inconvenient must not be able to shelve it
-unasked. `unpark` only brings one back, so it is granted.
+unasked. `unpark` only brings one back, so it is granted, and `note` only adds a
+paragraph to a card `add` could have created, so it is too.
 
 On Codex the prompt needs help. Those three only write files in the repo, so
 inside Codex's sandbox they would run with no request at all. In a Codex
