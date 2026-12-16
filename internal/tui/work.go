@@ -28,6 +28,10 @@ type WorkStore struct {
 	// Park and Unpark set and clear a card's decided "not now".
 	Park   func(repo, slug string) error
 	Unpark func(repo, slug string) error
+	// Priority sets a card's level ("high", "normal" or "low"); Title its
+	// short title.
+	Priority func(repo, slug, level string) error
+	Title    func(repo, slug, title string) error
 	// Coop is the running binary, which renders a card file as markdown
 	// in the preview (hub.ViewFileCmd); "" pages the raw text instead.
 	Coop string
@@ -320,6 +324,20 @@ func (m Model) handleWorkKey(msg tea.KeyMsg) (Model, tea.Cmd, bool) {
 		if c, ok := m.selCard(); ok {
 			b, _ := m.selBoard()
 			return m, m.workParkCmd(b.Repo, c.Slug, !c.Parked), true
+		}
+		return m, nil, true
+	case "p":
+		// No confirm either: the next press moves it on again.
+		if c, ok := m.selCard(); ok {
+			b, _ := m.selBoard()
+			return m, m.workPriorityCmd(b.Repo, c.Slug, nextPriority(c.Priority)), true
+		}
+		return m, nil, true
+	case "t":
+		if c, ok := m.selCard(); ok {
+			b, _ := m.selBoard()
+			m.workTitling, m.workTitleRepo, m.workTitleSlug = true, b.Repo, c.Slug
+			m.workText = c.Name
 		}
 		return m, nil, true
 	case "X":
@@ -658,8 +676,8 @@ func (m Model) workRepoLines(l workLayout) []string {
 }
 
 // workBoardLines is the board column's visible rows: stage headings and
-// cards — cursor, live mark, short slug, then, flush right, what the card
-// waits on or its progress.
+// cards — cursor, live mark, priority marker, label, then, flush right,
+// what the card waits on or its progress.
 func (m Model) workBoardLines(l workLayout) []string {
 	inner := m.width - workRepoWidth(m.width) - 4
 	if len(l.board) == 0 {
@@ -692,10 +710,32 @@ func (m Model) workBoardLines(l workLayout) []string {
 			right = truncate(right, 16)
 			slugW -= 1 + lipgloss.Width(right)
 		}
-		lines = append(lines, cur+live+" "+pad(truncate(work.ShortSlug(c.Slug), slugW), slugW)+
-			" "+right)
+		lines = append(lines, cur+live+priorityMark(c.Priority)+
+			pad(truncate(work.Label(c), slugW), slugW)+" "+right)
 	}
 	return lines
+}
+
+// priorityMark is the one column between a row's live mark and its label.
+func priorityMark(p string) string {
+	switch p {
+	case "high":
+		return "↑"
+	case "low":
+		return "↓"
+	}
+	return " "
+}
+
+// nextPriority is the level p moves a card to: normal → high → low → normal.
+func nextPriority(p string) string {
+	switch p {
+	case "":
+		return "high"
+	case "high":
+		return "low"
+	}
+	return "normal"
 }
 
 // parkedAge is how long a card has been parked, in whole days ("41d"),
@@ -774,24 +814,26 @@ func (m Model) workHints() []string {
 	switch {
 	case m.showHelp:
 		return []string{"↑/↓ move", "→/l/enter open board", "←/h/esc repos",
-			"enter launch", "D done", "P park/unpark", "X drop", "+ add", "click select",
-			"w sessions", "esc sessions (repos)", "pgup/pgdn scroll msg",
-			"q quit", "? close"}
+			"enter launch", "D done", "P park/unpark", "X drop", "p priority", "t title",
+			"+ add", "click select", "w sessions", "esc sessions (repos)",
+			"pgup/pgdn scroll msg", "q quit", "? close"}
 	case m.workFocus == focusBoard:
-		return []string{"↑↓ card", "enter launch", "D done", "P park", "X drop", "+ add",
-			"← repos", "w sessions", "? help"}
+		return []string{"↑↓ card", "enter launch", "D done", "P park", "X drop",
+			"p priority", "t title", "+ add", "← repos", "w sessions", "? help"}
 	}
 	return []string{"↑↓ repo", "→ open board", "+ add", "w sessions", "? help"}
 }
 
-// workChangedMsg is an add, a dismissal, a removal or a (un)park landing;
-// the flags say which.
+// workChangedMsg is an add, a dismissal, a removal, a (un)park, a priority
+// or a title landing; the flags say which.
 type workChangedMsg struct {
-	err       error
-	adding    bool
-	dropping  bool
-	parking   bool
-	unparking bool
+	err         error
+	adding      bool
+	dropping    bool
+	parking     bool
+	unparking   bool
+	prioritized bool
+	titling     bool
 }
 
 // workHeldMsg is an unforced removal refused because open ledger entries
@@ -841,6 +883,20 @@ func (m Model) workParkCmd(repo, slug string, park bool) tea.Cmd {
 	return func() tea.Msg { return workChangedMsg{err: u(repo, slug), unparking: true} }
 }
 
+func (m Model) workPriorityCmd(repo, slug, level string) tea.Cmd {
+	set := m.work.Priority
+	return func() tea.Msg {
+		return workChangedMsg{err: set(repo, slug, level), prioritized: true}
+	}
+}
+
+func (m Model) workTitleCmd(repo, slug, title string) tea.Cmd {
+	set := m.work.Title
+	return func() tea.Msg {
+		return workChangedMsg{err: set(repo, slug, title), titling: true}
+	}
+}
+
 func (m Model) workDropCmd(repo, slug string, force bool) tea.Cmd {
 	remove := m.work.Remove
 	return func() tea.Msg {
@@ -854,7 +910,8 @@ func (m Model) workDropCmd(repo, slug string, force bool) tea.Cmd {
 }
 
 // handleWorkAddKey drives the add-card prompt with handleAddKey's edit
-// vocabulary. A failed add leaves the prompt up with the text intact.
+// vocabulary (editText). A failed add leaves the prompt up with the text
+// intact.
 func (m Model) handleWorkAddKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 	switch msg.String() {
 	case "esc":
@@ -866,17 +923,45 @@ func (m Model) handleWorkAddKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 			return m, nil
 		}
 		return m, m.workAddCmd(m.workAddRepo, m.workText)
-	case "backspace":
-		if m.workText != "" {
-			r := []rune(m.workText)
-			m.workText = string(r[:len(r)-1])
-		}
-	case " ":
-		m.workText += " "
 	default:
-		if msg.Type == tea.KeyRunes && !msg.Alt {
-			m.workText += string(msg.Runes)
-		}
+		m.workText = editText(m.workText, msg)
 	}
 	return m, nil
+}
+
+// handleWorkTitleKey drives the title prompt the same way. The card is
+// the one captured when the prompt opened, for the reason the add prompt
+// captures its repo; a refused title leaves the prompt up to fix.
+func (m Model) handleWorkTitleKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
+	switch msg.String() {
+	case "esc":
+		m.workTitling, m.workText, m.workTitleRepo, m.workTitleSlug = false, "", "", ""
+	case "enter":
+		if strings.TrimSpace(m.workText) == "" || m.workTitleSlug == "" || m.work == nil {
+			return m, nil
+		}
+		return m, m.workTitleCmd(m.workTitleRepo, m.workTitleSlug, m.workText)
+	default:
+		m.workText = editText(m.workText, msg)
+	}
+	return m, nil
+}
+
+// editText is the work prompts' edit vocabulary: backspace, space and
+// typed runes; every other key is dropped.
+func editText(s string, msg tea.KeyMsg) string {
+	switch msg.String() {
+	case "backspace":
+		if s != "" {
+			r := []rune(s)
+			s = string(r[:len(r)-1])
+		}
+	case " ":
+		s += " "
+	default:
+		if msg.Type == tea.KeyRunes && !msg.Alt {
+			s += string(msg.Runes)
+		}
+	}
+	return s
 }

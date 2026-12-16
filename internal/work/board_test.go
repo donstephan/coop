@@ -198,3 +198,25 @@ func TestBoardsParkedLastAndUncounted(t *testing.T) {
 		t.Fatalf("counts %+v want %+v", b.Counts, want)
 	}
 }
+
+func TestBoardsOrderByPriorityWithinStage(t *testing.T) {
+	r := boardRepo(t, "sprocket-v2")
+	for _, s := range []string{"a-inbox", "b-inbox", "c-inbox"} {
+		boardCard(t, r, s)
+	}
+	boardCard(t, r, "d-planned", "spec.md", "plan.md")
+	boardCard(t, r, "e-parked-high", "parked.md")
+	for slug, lvl := range map[string]string{"b-inbox": "high", "a-inbox": "low", "e-parked-high": "high"} {
+		if err := SetPriority(r, slug, lvl); err != nil {
+			t.Fatal(err)
+		}
+	}
+	b := Boards([]string{r})[0]
+	want := []string{"d-planned", "b-inbox", "c-inbox", "a-inbox", "e-parked-high"}
+	if got := slugsOf(b.Cards); !reflect.DeepEqual(got, want) {
+		t.Fatalf("got %v want %v", got, want)
+	}
+	if want := (Counts{Planned: 1, Inbox: 3}); b.Counts != want {
+		t.Fatalf("counts %+v want %+v", b.Counts, want)
+	}
+}

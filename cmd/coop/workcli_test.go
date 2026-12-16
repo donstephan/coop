@@ -3,14 +3,13 @@ package main
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
-	"syscall"
 	"testing"
 	"time"
 
-	"coop/internal/agent"
 	"coop/internal/fleet"
 	"coop/internal/hub"
 	"coop/internal/work"
@@ -363,9 +362,10 @@ type fleetFake struct {
 	panes   []hub.Pane
 	created []string
 	opts    map[string]string
+	listErr error
 }
 
-func (f *fleetFake) ListSessions() ([]hub.Pane, error) { return f.panes, nil }
+func (f *fleetFake) ListSessions() ([]hub.Pane, error) { return f.panes, f.listErr }
 func (f *fleetFake) NewSession(name, dir, cmd string, width, height int) error {
 	f.created = append(f.created, name)
 	return nil
@@ -384,12 +384,9 @@ func (f *fleetFake) UnsetPaneOption(pane, name string) error { return nil }
 // real seams afterwards.
 func useFleet(t *testing.T, fake *fleetFake) {
 	t.Helper()
-	oldTmux, oldOpts, oldSleep, oldAgents := fleetTmux, fleetLaunchOptions, fleetSleep, fleetAgents
-	t.Cleanup(func() { fleetTmux, fleetLaunchOptions, fleetSleep, fleetAgents = oldTmux, oldOpts, oldSleep, oldAgents })
+	oldTmux := fleetTmux
+	t.Cleanup(func() { fleetTmux = oldTmux })
 	fleetTmux = func() fleet.Tmux { return fake }
-	fleetLaunchOptions = func(k agent.Kind) fleet.LaunchOptions { return fleet.LaunchOptions{Agent: k, Cmd: string(k)} }
-	fleetAgents = func() agent.Set { return agent.Set{Claude: "claude", Codex: "codex"} }
-	fleetSleep = func(time.Duration) {}
 }
 
 func plannedWorkCard(t *testing.T, repo string) string {
@@ -402,172 +399,6 @@ func plannedWorkCard(t *testing.T, repo string) string {
 		}
 	}
 	return slug
-}
-
-func TestWorkCLILaunch(t *testing.T) {
-	repo := newWorkRepo(t)
-	slug := plannedWorkCard(t, repo)
-	fake := &fleetFake{}
-	useFleet(t, fake)
-	out := mustWork(t, repo, "launch", slug)
-	if len(fake.created) != 1 || out != fake.created[0]+"\n" {
-		t.Fatalf("stdout %q, created %v", out, fake.created)
-	}
-}
-
-func TestWorkCLILaunchAgent(t *testing.T) {
-	both := agent.Set{Claude: "claude", Codex: "codex"}
-	cases := []struct {
-		name    string
-		set     agent.Set
-		args    []string
-		want    agent.Kind
-		code    int
-		errs    string
-		created bool
-	}{
-		{"flag codex", both, []string{"--agent", "codex"}, agent.Codex, 0, "", true},
-		{"both installed", both, nil, agent.Claude, 0, "", true},
-		{"neither installed", agent.Set{}, nil, "", 1, "claude is not on PATH", false},
-		{"codex alone", agent.Set{Codex: "codex"}, nil, agent.Codex, 0, "", true},
-		{"codex missing", agent.Set{Claude: "claude"}, []string{"--agent", "codex"}, "", 1, "codex is not on PATH", false},
-		{"unknown agent", both, []string{"--agent", "gemini"}, "", 2, "usage:", false},
-	}
-	for _, c := range cases {
-		t.Run(c.name, func(t *testing.T) {
-			repo := newWorkRepo(t)
-			slug := plannedWorkCard(t, repo)
-			fake := &fleetFake{}
-			useFleet(t, fake)
-			fleetAgents = func() agent.Set { return c.set }
-			var got agent.Kind
-			fleetLaunchOptions = func(k agent.Kind) fleet.LaunchOptions {
-				got = k
-				return fleet.LaunchOptions{Agent: k, Cmd: string(k)}
-			}
-			code, _, errs := runWork(t, repo, append([]string{"launch", slug}, c.args...)...)
-			if code != c.code || !strings.Contains(errs, c.errs) {
-				t.Fatalf("exit %d, stderr %q", code, errs)
-			}
-			if got != c.want || (len(fake.created) == 1) != c.created {
-				t.Errorf("agent %q, created %v", got, fake.created)
-			}
-		})
-	}
-}
-
-func TestWorkCLILaunchBusy(t *testing.T) {
-	repo := newWorkRepo(t)
-	slug := plannedWorkCard(t, repo)
-	fake := &fleetFake{panes: []hub.Pane{{
-		Session: "alpha", ID: "%1", Path: repo, Card: slug,
-		Claude: &hub.ClaudeState{Status: "busy"},
-	}}}
-	useFleet(t, fake)
-	code, _, errs := runWork(t, repo, "launch", slug)
-	if code != 1 || !strings.Contains(errs, "is running in alpha") {
-		t.Fatalf("exit %d, stderr %q", code, errs)
-	}
-	if len(fake.created) != 0 {
-		t.Errorf("NewSession called: %v", fake.created)
-	}
-}
-
-func TestWorkCLILaunchArity(t *testing.T) {
-	repo := newWorkRepo(t)
-	useFleet(t, &fleetFake{})
-	if code, _, _ := runWork(t, repo, "launch"); code != 2 {
-		t.Errorf("exit %d, want 2", code)
-	}
-}
-
-func TestWorkCLISessions(t *testing.T) {
-	repo := newWorkRepo(t)
-	at := workClock().Add(-5 * time.Minute)
-	useFleet(t, &fleetFake{panes: []hub.Pane{
-		{Session: "roost", ID: "%0", Hub: true, Path: repo},
-		{Session: "alpha", ID: "%1", Card: "c1", Step: "plan", Created: at, Path: repo},
-		{Session: "beta", ID: "%2", Created: at, Path: repo},
-		{Session: "gamma", ID: "%3", Created: at, Path: newWorkRepo(t)},
-	}})
-	got := mustWork(t, repo, "sessions")
-	want := "alpha\tc1\tplan\tidle\t5m\nbeta\t-\t-\tidle\t5m\n"
-	if got != want {
-		t.Fatalf("sessions = %q, want %q", got, want)
-	}
-}
-
-func TestWorkCLIWatch(t *testing.T) {
-	repo := newWorkRepo(t)
-	slug := strings.TrimSpace(mustWork(t, repo, "add", "Sprocket valve"))
-	dir := strings.TrimSpace(mustWork(t, repo, "path", slug))
-	if err := os.WriteFile(filepath.Join(dir, "spec.md"), []byte("x\n"), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	round := strings.TrimSpace(mustWork(t, repo, "round"))
-	if err := os.WriteFile(filepath.Join(round, "round.md"), []byte("1. "+slug+" plan\n"), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	fake := &fleetFake{panes: []hub.Pane{{
-		Session: "alpha", ID: "%1", Card: slug, Step: "plan", Path: repo,
-		Claude: &hub.ClaudeState{Status: "busy"},
-	}}}
-	useFleet(t, fake)
-	fleetSleep = func(time.Duration) {
-		if err := os.WriteFile(filepath.Join(dir, "plan.md"), []byte("x\n"), 0o644); err != nil {
-			t.Fatal(err)
-		}
-		fake.panes[0].Claude = &hub.ClaudeState{Status: "idle"}
-	}
-	want := "plan-review " + slug + "\n"
-	if got := mustWork(t, repo, "watch"); got != want {
-		t.Fatalf("watch = %q, want %q", got, want)
-	}
-}
-
-func TestWorkCLIWatchNoRound(t *testing.T) {
-	repo := newWorkRepo(t)
-	useFleet(t, &fleetFake{})
-	fleetSleep = func(time.Duration) { t.Fatal("watch polled with no round") }
-	code, out, errs := runWork(t, repo, "watch")
-	if code != 0 || out != "no round\n" {
-		t.Fatalf("exit %d, stdout %q, stderr %q", code, out, errs)
-	}
-}
-
-// A second watch on a repo exits at once, saying one is running.
-func TestWorkCLIWatchRunning(t *testing.T) {
-	repo := newWorkRepo(t)
-	dir := strings.TrimSpace(mustWork(t, repo, "round"))
-	f, err := os.OpenFile(filepath.Join(dir, ".watch.lock"), os.O_RDWR|os.O_CREATE, 0o644)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer f.Close()
-	if err := syscall.Flock(int(f.Fd()), syscall.LOCK_EX|syscall.LOCK_NB); err != nil {
-		t.Fatal(err)
-	}
-	useFleet(t, &fleetFake{})
-	fleetSleep = func(time.Duration) { t.Fatal("watch polled while another held the lock") }
-	code, out, errs := runWork(t, repo, "watch")
-	if code != 0 || out != "running\n" {
-		t.Fatalf("exit %d, stdout %q, stderr %q", code, out, errs)
-	}
-}
-
-func TestWorkCLIWatchBadTimeout(t *testing.T) {
-	repo := newWorkRepo(t)
-	useFleet(t, &fleetFake{})
-	if code, _, _ := runWork(t, repo, "watch", "--timeout", "nope"); code != 2 {
-		t.Errorf("exit %d, want 2", code)
-	}
-}
-
-func TestWorkCLIRound(t *testing.T) {
-	repo := newWorkRepo(t)
-	if got, want := mustWork(t, repo, "round"), filepath.Join(repo, ".coop", "commander")+"\n"; got != want {
-		t.Fatalf("round = %q, want %q", got, want)
-	}
 }
 
 func TestWorkCLIFinishedMarksOwnPane(t *testing.T) {
@@ -599,112 +430,6 @@ func TestWorkCLIFinishedArity(t *testing.T) {
 	t.Setenv("TMUX_PANE", "%7")
 	if code, _, _ := runWork(t, t.TempDir(), "finished", "extra"); code != 2 {
 		t.Errorf("exit %d, want 2", code)
-	}
-}
-
-func TestWorkCLIStatus(t *testing.T) {
-	repo := newWorkRepo(t)
-	slug := strings.TrimSpace(mustWork(t, repo, "add", "Sprocket valve"))
-	dir := strings.TrimSpace(mustWork(t, repo, "path", slug))
-	if err := os.WriteFile(filepath.Join(dir, "spec.md"), []byte("x\n"), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	round := strings.TrimSpace(mustWork(t, repo, "round"))
-	if err := os.WriteFile(filepath.Join(round, "round.md"), []byte("limit: 2\n1. "+slug+" plan\n"), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	useFleet(t, &fleetFake{})
-	want := "round\tlimit 2\tin flight 0\tfree 2\n1\tready\t" + slug + "\tplan\tspecced\n"
-	if got := mustWork(t, repo, "status"); got != want {
-		t.Fatalf("status = %q, want %q", got, want)
-	}
-}
-
-func TestWorkCLIStatusNoRound(t *testing.T) {
-	repo := newWorkRepo(t)
-	useFleet(t, &fleetFake{})
-	if got := mustWork(t, repo, "status"); got != "no round\n" {
-		t.Fatalf("status = %q", got)
-	}
-	if _, err := os.Stat(filepath.Join(repo, ".coop", "commander")); !os.IsNotExist(err) {
-		t.Fatalf("status created the commander directory: %v", err)
-	}
-}
-
-func TestWorkCLIStatusArity(t *testing.T) {
-	repo := newWorkRepo(t)
-	useFleet(t, &fleetFake{})
-	if code, _, _ := runWork(t, repo, "status", "x"); code != 2 {
-		t.Errorf("exit %d, want 2", code)
-	}
-}
-
-func TestWorkCLIApprove(t *testing.T) {
-	repo := newWorkRepo(t)
-	slug := plannedWorkCard(t, repo)
-	mustWork(t, repo, "approve", slug)
-	c, err := work.Get(repo, slug)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if !c.Approved {
-		t.Fatal("card does not read approved")
-	}
-}
-
-func TestWorkCLIApproveUnplanned(t *testing.T) {
-	repo := newWorkRepo(t)
-	slug := strings.TrimSpace(mustWork(t, repo, "add", "Sprocket valve"))
-	code, _, errs := runWork(t, repo, "approve", slug)
-	if code != 1 || !strings.Contains(errs, "only a planned card") {
-		t.Fatalf("exit %d, stderr %q", code, errs)
-	}
-	if code, _, _ := runWork(t, repo, "approve"); code != 2 {
-		t.Errorf("bare approve: exit %d, want 2", code)
-	}
-}
-
-func TestWorkCLILaunchOverlap(t *testing.T) {
-	repo := newWorkRepo(t)
-	other := plannedWorkCard(t, repo)
-	run := strings.TrimSpace(mustWork(t, repo, "run", other))
-	if err := os.WriteFile(filepath.Join(run, "run.md"), []byte("## Manifest\n\ncmd/sprocket/main.go\n"), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	slug := plannedWorkCard(t, repo)
-	dir := strings.TrimSpace(mustWork(t, repo, "path", slug))
-	plan := "### Task 1: valve\n\n**Files:**\n- Modify: `cmd/sprocket/main.go:10-20`\n"
-	if err := os.WriteFile(filepath.Join(dir, "plan.md"), []byte(plan), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	fake := &fleetFake{}
-	useFleet(t, fake)
-	code, _, errs := runWork(t, repo, "launch", slug)
-	want := "coop work: " + slug + " overlaps " + other + ": cmd/sprocket/main.go\n"
-	if code != 1 || errs != want {
-		t.Fatalf("exit %d, stderr %q, want %q", code, errs, want)
-	}
-	if len(fake.created) != 0 {
-		t.Errorf("NewSession called: %v", fake.created)
-	}
-}
-
-// The heartbeat is what recovers a lost watch, so the watch's own timeout
-// is long: a short one is a second idle wake doing the same job.
-func TestWorkCLIWatchDefaultTimeout(t *testing.T) {
-	repo := newWorkRepo(t)
-	slug := plannedWorkCard(t, repo)
-	round := strings.TrimSpace(mustWork(t, repo, "round"))
-	if err := os.WriteFile(filepath.Join(round, "round.md"), []byte("1. "+slug+" sdd\n"), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	useFleet(t, &fleetFake{})
-	clock, sleeps := workClock(), 0
-	fleetSleep = func(time.Duration) { sleeps++; clock = clock.Add(time.Hour) }
-	var out, errb bytes.Buffer
-	code := runWorkCLI([]string{"work", "watch"}, repo, func() time.Time { return clock }, &out, &errb)
-	if code != 0 || out.String() != "timeout\n" || sleeps != 4 {
-		t.Fatalf("exit %d, stdout %q, stderr %q, %d hourly polls (want 4)", code, out.String(), errb.String(), sleeps)
 	}
 }
 
@@ -758,6 +483,254 @@ func TestWorkCLINote(t *testing.T) {
 	for _, args := range [][]string{{"note"}, {"note", slug}, {"note", slug, "a", "b"}} {
 		if code, _, _ := runWork(t, repo, args...); code != 2 {
 			t.Errorf("%v: exit %d, want usage", args, code)
+		}
+	}
+}
+
+func TestWorkLsShowsTitleAndPriority(t *testing.T) {
+	repo := newWorkRepo(t)
+	plain := strings.TrimSpace(mustWork(t, repo, "add", "Plain thing"))
+	first := strings.TrimSpace(mustWork(t, repo, "add", "Clean the images"))
+	if err := work.SetTitle(repo, first, "Toolbox image cleanup"); err != nil {
+		t.Fatal(err)
+	}
+	low := strings.TrimSpace(mustWork(t, repo, "add", "Someday"))
+	if err := work.SetPriority(repo, first, "high"); err != nil {
+		t.Fatal(err)
+	}
+	if err := work.SetPriority(repo, low, "low"); err != nil {
+		t.Fatal(err)
+	}
+	want := "inbox         " + first + "  Toolbox image cleanup — Clean the images  [high]\n" +
+		"inbox         " + plain + "  Plain thing\n" +
+		"inbox         " + low + "  Someday  [low]\n"
+	if got := mustWork(t, repo, "ls"); got != want {
+		t.Fatalf("ls =\n%q\nwant\n%q", got, want)
+	}
+	var cards []work.Card
+	if err := json.Unmarshal([]byte(mustWork(t, repo, "ls", "--json")), &cards); err != nil {
+		t.Fatal(err)
+	}
+	if cards[0].Priority != "high" || cards[0].Name != "Toolbox image cleanup" {
+		t.Fatalf("json = %+v", cards[0])
+	}
+}
+
+// useTake stubs the take lock's home so a test never writes under a real one.
+func useTake(t *testing.T, fake *fleetFake, pane string) {
+	t.Helper()
+	useFleet(t, fake)
+	oldHome := fleetHome
+	t.Cleanup(func() { fleetHome = oldHome })
+	home := t.TempDir()
+	fleetHome = func() string { return home }
+	if pane == "" {
+		t.Setenv("TMUX_PANE", "")
+	} else {
+		t.Setenv("TMUX_PANE", pane)
+	}
+}
+
+func TestWorkNext(t *testing.T) {
+	repo := newWorkRepo(t)
+	slug := plannedWorkCard(t, repo)
+	useTake(t, &fleetFake{}, "")
+	out := mustWork(t, repo, "next")
+	if !strings.Contains(out, slug) {
+		t.Fatalf("next = %q, want it to offer %s", out, slug)
+	}
+}
+
+func TestWorkTake(t *testing.T) {
+	repo := newWorkRepo(t)
+	slug := plannedWorkCard(t, repo)
+	fake := &fleetFake{panes: []hub.Pane{{Session: "alpha", ID: "%1", Path: repo}}}
+	useTake(t, fake, "%1")
+	if out := mustWork(t, repo, "take", slug); out != "sdd\n" {
+		t.Fatalf("take = %q", out)
+	}
+	if fake.opts["%1/"+hub.CardMarker] != slug || fake.opts["%1/"+hub.StepMarker] != "sdd" {
+		t.Fatalf("opts = %v", fake.opts)
+	}
+}
+
+func TestWorkTakeRefusals(t *testing.T) {
+	repo := newWorkRepo(t)
+	slug := plannedWorkCard(t, repo)
+	other := &fleetFake{panes: []hub.Pane{
+		{Session: "alpha", ID: "%1", Path: repo},
+		{Session: "beta", ID: "%2", Path: repo, Card: slug, Claude: &hub.ClaudeState{Status: "busy"}},
+	}}
+	useTake(t, other, "%1")
+	code, out, errs := runWork(t, repo, "take", slug)
+	if code != 1 || out != "" || errs != "coop work: "+slug+" is running in beta\n" {
+		t.Fatalf("busy: %d %q %q", code, out, errs)
+	}
+
+	useTake(t, &fleetFake{}, "")
+	code, _, errs = runWork(t, repo, "take", slug)
+	if code != 1 || errs != "coop work: this session was not started by coop\n" {
+		t.Fatalf("no pane: %d %q", code, errs)
+	}
+}
+
+// A session that already carries a card with nothing left to run is not
+// refused, but must not be handed an empty step to go on with.
+func TestWorkTakeCarriedCardWithNoStep(t *testing.T) {
+	repo := newWorkRepo(t)
+	slug := plannedWorkCard(t, repo)
+	dir := strings.TrimSpace(mustWork(t, repo, "path", slug))
+	if err := os.WriteFile(filepath.Join(dir, "done.md"), []byte("2026-01-02\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	useTake(t, &fleetFake{panes: []hub.Pane{{Session: "alpha", ID: "%1", Path: repo, Card: slug}}}, "%1")
+	code, out, errs := runWork(t, repo, "take", slug)
+	if code != 0 || out != "" || errs != "coop work: "+slug+" is done: no step left to run\n" {
+		t.Fatalf("carried done card: %d %q %q", code, out, errs)
+	}
+}
+
+func TestWorkTakeOverlapRefusal(t *testing.T) {
+	repo := newWorkRepo(t)
+	slug := plannedWorkCard(t, repo)
+	dir := strings.TrimSpace(mustWork(t, repo, "path", slug))
+	plan := "### Task 1\n\n**Files:**\n- Modify: `valve.go`\n"
+	if err := os.WriteFile(filepath.Join(dir, "plan.md"), []byte(plan), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	other := strings.TrimSpace(mustWork(t, repo, "add", "Gasket seal"))
+	run := strings.TrimSpace(mustWork(t, repo, "run", other))
+	if err := os.WriteFile(filepath.Join(run, "run.md"), []byte("## Manifest\n\nvalve.go\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	fake := &fleetFake{panes: []hub.Pane{{Session: "alpha", ID: "%1", Path: repo}}}
+	useTake(t, fake, "%1")
+	code, out, errs := runWork(t, repo, "take", slug)
+	if code != 1 || out != "" || errs != "coop work: "+slug+" overlaps "+other+": valve.go\n" {
+		t.Fatalf("overlap: %d %q %q", code, out, errs)
+	}
+	if len(fake.opts) != 0 {
+		t.Fatalf("a refused take tagged the pane: %v", fake.opts)
+	}
+}
+
+func TestWorkNextWithoutTmux(t *testing.T) {
+	repo := newWorkRepo(t)
+	slug := plannedWorkCard(t, repo)
+	useTake(t, &fleetFake{listErr: errors.New("no server")}, "")
+	out := mustWork(t, repo, "next")
+	if !strings.Contains(out, "card\t"+slug+"\t") || !strings.HasSuffix(out, "note\tsessions not checked: tmux unreachable\n") {
+		t.Fatalf("next = %q", out)
+	}
+}
+
+// The lock lives under home, never in a repo, and a second taker waits
+// for the first to release.
+func TestLockTake(t *testing.T) {
+	home := t.TempDir()
+	release, err := lockTake(home)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(filepath.Join(home, ".local", "state", "coop", "take.lock")); err != nil {
+		t.Fatalf("lock file: %v", err)
+	}
+	got := make(chan struct{})
+	go func() {
+		if r, err := lockTake(home); err == nil {
+			r()
+		}
+		close(got)
+	}()
+	select {
+	case <-got:
+		t.Fatal("second lockTake did not wait for the first")
+	case <-time.After(50 * time.Millisecond):
+	}
+	release()
+	select {
+	case <-got:
+	case <-time.After(2 * time.Second):
+		t.Fatal("second lockTake never got the lock after release")
+	}
+}
+
+func TestWorkPriority(t *testing.T) {
+	repo := newWorkRepo(t)
+	slug := strings.TrimSpace(mustWork(t, repo, "add", "Footer stale"))
+	old := codexSandboxed
+	t.Cleanup(func() { codexSandboxed = old })
+	codexSandboxed = func() bool { return false }
+
+	mustWork(t, repo, "priority", slug, "high")
+	if c, _ := work.Get(repo, slug); c.Priority != "high" {
+		t.Fatalf("priority = %q", c.Priority)
+	}
+	mustWork(t, repo, "priority", slug, "normal")
+	if c, _ := work.Get(repo, slug); c.Priority != "" && c.Priority != "normal" {
+		t.Fatalf("priority = %q after normal", c.Priority)
+	}
+	if code, _, _ := runWork(t, repo, "priority", slug, "urgent"); code != 1 {
+		t.Errorf("urgent: exit %d, want 1", code)
+	}
+	for _, args := range [][]string{{"priority", slug}, {"priority", slug, "high", "x"}} {
+		if code, _, _ := runWork(t, repo, args...); code != 2 {
+			t.Errorf("%v: exit %d, want usage", args, code)
+		}
+	}
+}
+
+func TestWorkPrioritySandboxed(t *testing.T) {
+	repo := newWorkRepo(t)
+	slug := strings.TrimSpace(mustWork(t, repo, "add", "Footer stale"))
+	old := codexSandboxed
+	t.Cleanup(func() { codexSandboxed = old })
+	codexSandboxed = func() bool { return true }
+	code, out, errs := runWork(t, repo, "priority", slug, "high")
+	want := "coop work: priority asks your partner first: run it again with escalated permissions\n"
+	if code != 1 || out != "" || errs != want {
+		t.Fatalf("code=%d out=%q err=%q", code, out, errs)
+	}
+	if c, _ := work.Get(repo, slug); c.Priority == "high" {
+		t.Fatal("a refused priority changed the card")
+	}
+}
+
+func TestWorkTitle(t *testing.T) {
+	repo := newWorkRepo(t)
+	slug := strings.TrimSpace(mustWork(t, repo, "add", "Clean the images"))
+	mustWork(t, repo, "title", slug, "Toolbox image cleanup")
+	if c, _ := work.Get(repo, slug); c.Name != "Toolbox image cleanup" {
+		t.Fatalf("name = %q", c.Name)
+	}
+	if code, _, _ := runWork(t, repo, "title", slug, strings.Repeat("x", 51)); code != 1 {
+		t.Errorf("long title: exit %d, want 1", code)
+	}
+}
+
+func TestWorkAddTitle(t *testing.T) {
+	repo := newWorkRepo(t)
+	slug := strings.TrimSpace(mustWork(t, repo, "add", "Clean the images", "--title", "Toolbox image cleanup"))
+	if !strings.HasSuffix(slug, "-toolbox-image-cleanup") {
+		t.Fatalf("slug = %q", slug)
+	}
+}
+
+// The commander's verbs are gone: each is an unknown verb, and the usage
+// text no longer advertises any of them.
+func TestWorkRemovedVerbs(t *testing.T) {
+	repo := newWorkRepo(t)
+	for _, verb := range []string{"launch", "sessions", "status", "watch", "round", "approve"} {
+		code, out, errs := runWork(t, repo, verb, "alpha")
+		if code != 2 || out != "" || !strings.Contains(errs, "usage:") {
+			t.Errorf("work %s = %d %q %q", verb, code, out, errs)
+		}
+		for _, line := range strings.Split(errs, "\n") {
+			for _, w := range strings.FieldsFunc(line, func(r rune) bool { return r == ' ' || r == '|' || r == '<' || r == '>' }) {
+				if w == verb {
+					t.Errorf("usage still names %s: %q", verb, line)
+				}
+			}
 		}
 	}
 }

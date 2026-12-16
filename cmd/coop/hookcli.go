@@ -210,12 +210,13 @@ func coopOnPathIsSelf(path string) bool {
 }
 
 // codexWorkVerbs is the `coop work` calls approved on Codex: the ones that
-// need tmux and write no file. It is not work.Grants(), because approval
-// takes the call out of the sandbox. The verbs that write under .coop would
-// follow a symlink the session put there to anywhere on the host, and work
-// inside the sandbox unasked anyway. launch would start a session with
-// whatever toolbox.json grants by then, and watch writes a lock file.
-var codexWorkVerbs = []string{"coop work finished", "coop work sessions", "coop work status"}
+// need tmux and write nothing under .coop: finished and next, plus take,
+// which is matched separately because it carries a slug. It is not
+// work.Grants(), because approval takes the call out of the sandbox. The
+// verbs that write under .coop would follow a symlink the session put
+// there to anywhere on the host, and work inside the sandbox unasked
+// anyway. take's one lock file lives in coop's own state directory.
+var codexWorkVerbs = []string{"coop work finished", "coop work next"}
 
 // codexApproves reports whether a Codex PermissionRequest is for a command
 // the repo already allows. An approved command runs outside Codex's
@@ -244,6 +245,9 @@ func codexApproves(p hub.HookPayload, getenv func(string) string) bool {
 	if len(words) == 3 && agent.Granted(words, codexWorkVerbs) {
 		return codexCoopIsSelf(path)
 	}
+	if len(words) == 4 && words[0] == "coop" && words[1] == "work" && words[2] == "take" && work.ValidSlug(words[3]) {
+		return codexCoopIsSelf(path)
+	}
 	if codexToolboxOn() != nil {
 		return false
 	}
@@ -265,8 +269,8 @@ func codexNote(tools []string) string {
 	if len(tools) > 0 {
 		b.WriteString(strings.Join(tools, ", ") + ", and for ")
 	}
-	b.WriteString("`coop work` followed by finished, sessions, status, launch, watch, done, rm or park. ")
+	b.WriteString("`coop work` followed by finished, next, take, done, rm, park or priority. ")
 	b.WriteString("Run each as one plain command, with no pipes, redirects or &&: coop approves the repo's allowed commands that way without asking. ")
-	b.WriteString("coop's skills are named $coop-brainstorm, $coop-plan, $coop-sdd, $coop-tdd, $coop-debug, $coop-ledger and $coop-init.")
+	b.WriteString("coop's skills are named $coop-brainstorm, $coop-plan, $coop-sdd, $coop-tdd, $coop-debug, $coop-ledger, $coop-work and $coop-init.")
 	return b.String()
 }

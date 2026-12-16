@@ -1,7 +1,7 @@
 // Package skills ships the Claude Code plugin coop injects into the
 // sessions it launches — coop's workflow skills (brainstorm, plan, sdd,
-// tdd, debug, ledger), the commander that dispatches cards to sessions
-// (commander), and toolbox setup (init, which authors a repo's
+// tdd, debug, ledger), picking the next card to take in a session
+// (work), and toolbox setup (init, which authors a repo's
 // .coop/tools.Dockerfile).
 //
 // The shape deliberately mirrors hub's hook settings one hop over:

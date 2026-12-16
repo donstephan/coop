@@ -38,7 +38,17 @@ from the repo root.
 
 1. `<slug>` = the card slug you were invoked with (`/coop:sdd <slug>`).
    With none, run `coop work ls`, show your partner the cards, and ask
-   which one to run. The plan is `plan.md` in the directory
+   which one to run. Then run `coop work take <slug>`: it marks this
+   session as working on the card, and changes nothing when this session
+   already holds it. If it refuses because another session holds the
+   card (`is running in <session>`) or its files (`overlaps`), stop and
+   tell your partner rather than working beside it. If it says this
+   session was not started by coop, say in a line that the card will not
+   show as taken, and carry on. On any other refusal (the card is
+   waiting, in review, parked or done, or this session is in another
+   repo), tell your partner in a line what `take` said and ask whether to
+   carry on; on a yes, carry on — the card just will not show as taken.
+   The plan is `plan.md` in the directory
    `coop work path <slug>` prints. Then run `coop work run <slug>` once
    and remember the path it prints as RUN; it creates the directory and
    its `.gitignore`.
@@ -233,8 +243,9 @@ When it can't prove it, serialize — that is always correct.
    finished while the question is open, because it is not. On the
    answer, file each chosen candidate, every command on its own and on
    one line. A new card is
-   `coop work add "<the work, in a line>" --from <slug>`, which prints
-   its slug, then one
+   `coop work add "<the work, in a line>" --title "<short title>" --from <slug>`,
+   which prints its slug — the short title is a few words a person would
+   recognise the card by, at most 50 characters — then one
    `coop work note <new-slug> "<finding, with file:line>"` per finding,
    so the card's title is the work and its body the findings. One
    joining an existing card is just the

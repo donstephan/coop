@@ -1,0 +1,1 @@
+Remove /coop:commander and add a /coop:work skill in its place: it picks up a card that is not finished and not already being worked on, choosing by card priority and by which cards should come first. Why: the commander (rounds, slots, watch, heartbeat) has proven difficult to work with.

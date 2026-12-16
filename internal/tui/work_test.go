@@ -32,6 +32,8 @@ type fakeWork struct {
 	held    int // open ledger entries an unforced Remove reports
 	parks   [][2]string
 	unparks [][2]string
+	levels  [][3]string // repo, slug, level
+	titles  [][3]string // repo, slug, title
 }
 
 type removeCall struct {
@@ -60,6 +62,14 @@ func (f *fakeWork) store() *WorkStore {
 		},
 		Unpark: func(repo, slug string) error {
 			f.unparks = append(f.unparks, [2]string{repo, slug})
+			return f.err
+		},
+		Priority: func(repo, slug, level string) error {
+			f.levels = append(f.levels, [3]string{repo, slug, level})
+			return f.err
+		},
+		Title: func(repo, slug, title string) error {
+			f.titles = append(f.titles, [3]string{repo, slug, title})
 			return f.err
 		},
 		Remove: func(repo, slug string, force bool) error {
@@ -1634,6 +1644,149 @@ func TestWorkParkError(t *testing.T) {
 	m, _ = driveCmd(t, m, cmd)
 	if m.actionErr != "park: fix-login is review; only cards not yet started can be parked" {
 		t.Fatalf("actionErr = %q", m.actionErr)
+	}
+}
+
+// p cycles normal → high → low → normal with no confirm, since the next
+// press moves it on again.
+func TestWorkPriorityKeyCycles(t *testing.T) {
+	for _, tc := range []struct{ from, want string }{
+		{"", "high"}, {"high", "low"}, {"low", "normal"},
+	} {
+		w := &fakeWork{}
+		m := boardCard(w)
+		m.boards[0].Cards[0].Priority = tc.from
+		m, cmd := press(t, m, "p")
+		m, cmd = driveCmd(t, m, cmd)
+		want := [][3]string{{"/home/user/alpha", "2026-12-01-fix-login", tc.want}}
+		if !reflect.DeepEqual(w.levels, want) {
+			t.Fatalf("from %q: levels = %v, want %v", tc.from, w.levels, want)
+		}
+		if pm, ok := cmd().(pollMsg); !ok || !pm.scanned {
+			t.Errorf("from %q: follow-up poll not scanned", tc.from)
+		}
+	}
+
+	w := &fakeWork{}
+	m := addModel(w)
+	m.workFocus = focusBoard
+	m.boards[0].Cards = nil
+	if _, cmd := press(t, m, "p"); cmd != nil || len(w.levels) != 0 {
+		t.Errorf("p with no card: cmd=%v levels=%v", cmd != nil, w.levels)
+	}
+}
+
+func TestWorkPriorityError(t *testing.T) {
+	w := &fakeWork{err: errors.New("fix-login is done")}
+	m := boardCard(w)
+	m, cmd := press(t, m, "p")
+	m, _ = driveCmd(t, m, cmd)
+	if m.actionErr != "priority: fix-login is done" {
+		t.Fatalf("actionErr = %q", m.actionErr)
+	}
+}
+
+func TestWorkTitlePrompt(t *testing.T) {
+	w := &fakeWork{}
+	m := boardCard(w)
+	m.boards[0].Cards[0].Name = "Login fix"
+	m, _ = press(t, m, "t")
+	if !m.workTitling || m.workText != "Login fix" {
+		t.Fatalf("titling=%v text=%q", m.workTitling, m.workText)
+	}
+	if foot := m.viewFooter(); !strings.Contains(foot, "title fix-login: Login fix") {
+		t.Fatalf("footer = %q", foot)
+	}
+	// The prompt owns the keyboard: these are text, not commands.
+	next, cmd := m.Update(tea.KeyMsg{Type: tea.KeyBackspace})
+	m = typeText(t, next.(Model), "x qwp")
+	if cmd != nil || !m.workMode || !m.workTitling || m.confirmQuit || len(w.levels) != 0 {
+		t.Fatalf("keys escaped the prompt: mode=%v titling=%v quit=%v levels=%v",
+			m.workMode, m.workTitling, m.confirmQuit, w.levels)
+	}
+	if m.workText != "Login fix qwp" {
+		t.Fatalf("text = %q", m.workText)
+	}
+	m, cmd = press(t, m, "enter")
+	m, cmd = driveCmd(t, m, cmd)
+	want := [][3]string{{"/home/user/alpha", "2026-12-01-fix-login", "Login fix qwp"}}
+	if !reflect.DeepEqual(w.titles, want) {
+		t.Fatalf("titles = %v", w.titles)
+	}
+	if m.workTitling || m.workText != "" {
+		t.Errorf("prompt still up: titling=%v text=%q", m.workTitling, m.workText)
+	}
+	if pm, ok := cmd().(pollMsg); !ok || !pm.scanned {
+		t.Errorf("follow-up poll not scanned")
+	}
+}
+
+func TestWorkTitleErrorKeepsPrompt(t *testing.T) {
+	w := &fakeWork{err: errors.New("invalid title")}
+	m := boardCard(w)
+	m, _ = press(t, m, "t")
+	m = typeText(t, m, "Short")
+	m, cmd := press(t, m, "enter")
+	m, _ = driveCmd(t, m, cmd)
+	if m.actionErr != "title: invalid title" || !m.workTitling || m.workText != "Short" {
+		t.Errorf("err=%q titling=%v text=%q", m.actionErr, m.workTitling, m.workText)
+	}
+}
+
+func TestWorkTitleEscAndBlank(t *testing.T) {
+	w := &fakeWork{}
+	m := boardCard(w)
+	m, _ = press(t, m, "t")
+	m = typeText(t, m, "  ")
+	m, cmd := press(t, m, "enter")
+	if cmd != nil || !m.workTitling {
+		t.Fatalf("blank enter: cmd=%v titling=%v", cmd != nil, m.workTitling)
+	}
+	m, cmd = press(t, m, "esc")
+	if cmd != nil || m.workTitling || m.workText != "" || len(w.titles) != 0 || !m.workMode {
+		t.Errorf("esc: cmd=%v titling=%v text=%q titles=%v mode=%v",
+			cmd != nil, m.workTitling, m.workText, w.titles, m.workMode)
+	}
+}
+
+func TestWorkBoardRowShowsTitleAndPriority(t *testing.T) {
+	boards := []work.RepoBoard{{Repo: "/home/user/sprocket-v2", Cards: []work.Card{
+		{Slug: "2026-12-01-image-gc", Stage: work.StageInbox, Name: "Toolbox image cleanup",
+			Priority: "high"},
+		{Slug: "2026-12-01-footer-stale", Stage: work.StageInbox, Priority: "low"},
+		{Slug: "2026-12-01-theme-support", Stage: work.StageInbox},
+	}}}
+	m := wideWork(boards, nil)
+	m.workFocus = focusBoard
+	v := m.viewWork()
+	if strings.Contains(v, "image-gc") {
+		t.Errorf("titled card drew its slug:\n%s", v)
+	}
+	for text, mark := range map[string]string{
+		"Toolbox image cleanup": "↑", "footer-stale": "↓", "theme-support": " ",
+	} {
+		l := lineWith(t, v, text)
+		i := strings.Index(l, text)
+		before := []rune(l[:i])
+		if got := string(before[len(before)-1]); got != mark {
+			t.Errorf("row %q: marker %q, want %q", l, got, mark)
+		}
+	}
+	for i, l := range strings.Split(v, "\n") {
+		if w := lipgloss.Width(l); w != workNavWidth {
+			t.Errorf("line %d is %d wide, want %d: %q", i, w, workNavWidth, l)
+		}
+	}
+}
+
+func TestWorkHintsNamePriorityAndTitle(t *testing.T) {
+	m := boardCard(&fakeWork{})
+	for _, hints := range [][]string{m.workHints(), func() []string { m.showHelp = true; return m.workHints() }()} {
+		for _, want := range []string{"p priority", "t title"} {
+			if !slices.Contains(hints, want) {
+				t.Errorf("hints %v lack %q", hints, want)
+			}
+		}
 	}
 }
 

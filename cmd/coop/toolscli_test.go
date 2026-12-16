@@ -26,7 +26,7 @@ func TestNewToolboxCmdRejectsBadIdle(t *testing.T) {
 	// Caught at generation, where the answer is still "no shims and an
 	// untouched PATH". Left to the first exec it would be every shimmed
 	// command in every live session failing on one bad line.
-	fn, err := newToolboxCmd(t.TempDir(), writeConfig(t, `{"toolbox":{"idle_timeout":"soon"}}`), false)
+	fn, err := newToolboxCmd(t.TempDir(), writeConfig(t, `{"toolbox":{"idle_timeout":"soon"}}`))
 	if err == nil {
 		t.Fatal("an unparseable idle_timeout must fail generation")
 	}
@@ -36,7 +36,7 @@ func TestNewToolboxCmdRejectsBadIdle(t *testing.T) {
 }
 
 func TestNewToolboxCmdDisabled(t *testing.T) {
-	fn, err := newToolboxCmd(t.TempDir(), writeConfig(t, `{"toolbox":{"enabled":false}}`), false)
+	fn, err := newToolboxCmd(t.TempDir(), writeConfig(t, `{"toolbox":{"enabled":false}}`))
 	if err != nil {
 		t.Fatalf("disabled toolbox should not error: %v", err)
 	}
@@ -300,52 +300,5 @@ func TestSkippedMountsWarning(t *testing.T) {
 		if !strings.Contains(msg, want) {
 			t.Errorf("warning = %q, want it to name %q", msg, want)
 		}
-	}
-}
-
-func TestNewToolboxCmdDetach(t *testing.T) {
-	bin := t.TempDir()
-	if err := os.WriteFile(filepath.Join(bin, "docker"), []byte("#!/bin/sh\n"), 0o755); err != nil {
-		t.Fatal(err)
-	}
-	t.Setenv("PATH", bin)
-	var got []string
-	old := prepareSpawn
-	prepareSpawn = func(argv, env []string) error { got = argv; return nil }
-	t.Cleanup(func() { prepareSpawn = old })
-	fn, err := newToolboxCmd(t.TempDir(), writeConfig(t, `{}`), true)
-	if err != nil || fn == nil {
-		t.Fatalf("fn=%v err=%v", fn != nil, err)
-	}
-	fn("/home/user/sprocket-v2", "claude")
-	exe, _ := os.Executable()
-	want := []string{exe, "tools", "prepare", "/home/user/sprocket-v2"}
-	if strings.Join(got, "\x00") != strings.Join(want, "\x00") {
-		t.Fatalf("argv = %q, want %q", got, want)
-	}
-}
-
-// The repo becomes a slug, a container name and a bind mount, so a
-// relative one must reach prepare already absolute.
-func TestToolsPrepareResolvesRepo(t *testing.T) {
-	dir := t.TempDir()
-	t.Chdir(dir)
-	var got string
-	old := toolsPrepareRun
-	toolsPrepareRun = func(repo string) int { got = repo; return 0 }
-	t.Cleanup(func() { toolsPrepareRun = old })
-	var out, errb bytes.Buffer
-	if code := runToolsCLI([]string{"tools", "prepare", "."}, &out, &errb); code != 0 {
-		t.Fatalf("code = %d (stderr %q)", code, errb.String())
-	}
-	if got != dir {
-		t.Fatalf("prepare got %q, want %q", got, dir)
-	}
-}
-
-func TestToolsPrepareNeedsRepo(t *testing.T) {
-	var out, errb bytes.Buffer
-	if code := runToolsCLI([]string{"tools", "prepare"}, &out, &errb); code != 2 {
-		t.Fatalf("code = %d, want 2 (stderr %q)", code, errb.String())
 	}
 }

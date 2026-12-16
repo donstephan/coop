@@ -61,16 +61,31 @@ its paths yourself; `coop work` hands them to you.
   `coop work path <slug>` prints.
 - **Otherwise**, once the topic is clear (you could say in a paragraph what
   this is and why), create it:
-  `coop work add "<one-paragraph what and why>" --slug "<topic>"`, with
-  `<topic>` a few lowercase words joined by hyphens. It prints the card's
-  slug; remember it, everything after this names the card by it.
+
+  ```
+  coop work add "<one-paragraph what and why>" --title "<short title>"
+  ```
+
+  with `<short title>` a few words a person would recognise the card by,
+  at most 50 characters. It prints the card's slug, built from the title;
+  remember it, everything after this names the card by it.
+- **Either way, take it**: run `coop work take <slug>`. It marks this
+  session as working on the card, and changes nothing when this session
+  already holds it. If it refuses because another session holds the
+  card (`is running in <session>`) or its files (`overlaps`), stop and
+  tell your partner rather than working beside it. If it says this
+  session was not started by coop, say in a line that the card will not
+  show as taken, and carry on. On any other refusal (the card is
+  waiting, in review, parked or done, or this session is in another
+  repo), tell your partner in a line what `take` said and ask whether to
+  carry on; on a yes, carry on — the card just will not show as taken.
 - **Its directory** comes from `coop work path <slug>`. Run every
   `coop work` call as its own Bash command, never inside `$(…)` and never
   chained with `&&`: coop lets those commands run without a prompt only
   when they arrive as plain commands.
 
-Creating the card is a process step, not a question: do it and say so in
-a line.
+Creating and taking the card are process steps, not questions: do them
+and say so in a line.
 
 ## Your First Message
 
@@ -317,8 +332,9 @@ inbox card) or `skip`, with the reason in a few words. Ask which to
 file: numbers, `all`, `none`, or "as recommended". Put the list in the
 same message as the design approval or hand-off question when one is
 still open, rather than a round of its own. For each new card they
-pick, run `coop work add "<what and why>" --from <slug>` when this
-session has a card, plain `coop work add "<what and why>"` when it has
+pick, run
+`coop work add "<what and why>" --title "<short title>" --from <slug>`
+when this session has a card, and the same without `--from` when it has
 none; it prints the new card's slug. Then, once per part of a card that
 has several — and for an item joining an existing inbox card, this
 alone — run `coop work note <slug> "<the part, in a line>"`. `note`

@@ -9,32 +9,32 @@ nowhere. Now they are a card, and one command shows them all.
 
 Six skills in the plugin coop already injects — `/coop:brainstorm`,
 `/coop:plan`, `/coop:tdd`, `/coop:sdd`, `/coop:debug` and `/coop:ledger` — run
-the flow over the store, a seventh, `/coop:commander`, keeps several sessions
-fed with its cards, and one small CLI, `coop work`, is the only thing that knows its
-layout.
+the flow over the store, a seventh, `/coop:work`, shows which card to pick up
+next and starts it in the session it runs in, and one small CLI, `coop work`,
+is the only thing that knows its layout.
 
 ## The store
 
 ```
 .coop/
-  .dockerignore            gains work/, ledger/ and commander/ on first use
+  .dockerignore            gains work/ and ledger/ on first use
   work/<slug>/
-    task.md                what and why; optional from:/after: header lines
+    task.md                what and why; optional from:/after:/priority:/title: header lines
     spec.md                the design (a project has one; a small change doesn't)
     plan.md                the implementation plan
     done.md                date, then the commit subject or a dismissal reason
     parked.md              date, then why it was put off
     run/                   self-ignoring: run.md progress.md base/ review.md
   ledger/                  self-ignoring: open.md closed.md COMMIT_MSG
-  commander/               self-ignoring: round.md
 ```
 
-A slug is the date plus up to five words of the topic:
-`2026-12-01-footer-goes-stale-old`. A second card with the same topic on the
-same day gets `-2`, a third `-3` — capturing never fails on a collision.
+A slug is the date plus up to five words of the topic — of the short title,
+when the card is created with one: `2026-12-01-footer-goes-stale-old`. A
+second card with the same topic on the same day gets `-2`, a third `-3` —
+capturing never fails on a collision.
 
 **Committed:** `task.md`, `spec.md`, `plan.md`, `done.md`, `parked.md`. **Ignored:** each
-card's `run/`, the whole `ledger/` and the whole `commander/`, by a `.gitignore` containing `*` that
+card's `run/` and the whole `ledger/`, by a `.gitignore` containing `*` that
 `coop work` drops into each directory when it creates it (a `.gitignore` you
 have edited is left alone). The split follows what each file means in another
 checkout. "Implementing" and "needs review" describe *this* working tree and
@@ -43,7 +43,7 @@ checkout shows finished work as still planned; so does "parked", a decision
 about the work rather than about this tree.
 
 `.coop/` is also the toolbox overlay's docker build context, so coop appends
-`work/`, `ledger/` and `commander/` to `.coop/.dockerignore` — line by line, keeping
+`work/` and `ledger/` to `.coop/.dockerignore` — line by line, keeping
 whatever you had there — so no card ever reaches an image build.
 
 ## Stages
@@ -105,9 +105,61 @@ filed during a brainstorm, a review finding left over from a run). It changes
 nothing about the stage; `coop work ls` shows it.
 
 Both must name a card that **exists when you add** — a typo is an error, and
-nothing is written. Task text that itself begins `after:` or `from:` is kept
-as text: `coop work add` writes it below an empty header, so it is the
-card's title rather than a header.
+nothing is written. Task text that itself begins `after:`, `from:`,
+`priority:` or `title:` is kept as text: `coop work add` writes it below an
+empty header, so it is the card's description rather than a header.
+
+### Priority
+
+A card's level is `high`, `normal` or `low`. `normal` is the default and is
+stored as nothing at all; the other two are a `priority: high` or
+`priority: low` line in `task.md`'s header, so the level is committed and
+travels with the card. Any other value there is ignored. Most cards never
+need one: it exists so that you can say "this first" about a card the
+derived order would put later.
+
+`coop work priority <slug> high|normal|low` sets it, rewriting the header and
+nothing else in the file; `normal` removes the line. It works at any stage
+but done. On the board, `p` cycles the selected card normal → high → low →
+normal. It is **yours to set**: the verb is not granted, so a session asks
+before running it, and `coop work add` has no flag for it (see
+[Permissions](#permissions)). Follow-ups a skill files arrive at `normal`.
+
+The level changes order within a stage, never across stages: the board,
+`coop work ls` and the session-start note put high before normal before low
+inside each stage group, then go on as before. Repo order and the counts do
+not change. `coop work next` is the one view that ranks by level first, since
+it is choosing what to start (see [Picking up a card](#picking-up-a-card)).
+
+One granted verb does move a card in `next`: within a level, a card others wait
+on ranks first, so a session running `coop work add --after <slug>` can put the
+named card ahead of the others at its own level. It cannot lift a card across a
+level, which is why `priority` is the verb that prompts.
+
+### Short titles
+
+A slug is made from whatever was typed at capture, so a board of slugs reads
+`risks-single-tree-outside-last`. A card can carry a short title instead: a
+`title: <text>` line in `task.md`'s header, one line, at most 50 characters,
+no control characters. A value that breaks those rules is refused when it is
+written and ignored when it is read. It is separate from the task text's first
+line, which stays the card's description.
+
+- `coop work add "<what and why>" --title "<short title>"` sets it at capture,
+  and builds the slug from the title rather than the text when `--slug` is
+  not given.
+- `coop work title <slug> "<short title>"` sets or replaces it on an existing
+  card, rewriting only the header.
+- On the board, `t` opens a prompt holding the card's current title.
+
+Where there is one, the board shows it in place of the slug, `coop work ls`
+prints it before the description, the session-start note leads the card's
+line with it (slug in brackets), and `coop work next` prints it as a field of
+its own. Older cards have none and show as they always did; nothing migrates.
+Every skill that files a card passes `--title`.
+
+The header is always rewritten in the order `from:`, `after:`, `priority:`,
+`title:`, so an older `coop` that knows only the first two still reads them.
 
 ## `coop work`
 
@@ -117,8 +169,8 @@ checkout). Outside any repo it says so and creates nothing.
 
 | Command | What it does |
 |---|---|
-| `coop work add "<text>" [--after S] [--from S] [--slug T]` | Create a card with `text` as its `task.md`; prints the slug. `--slug` is a topic to build the slug from (`gh shim` → `<today>-gh-shim`), for when the text is too long to make a good one; one already dated (`2026-11-28-gh-shim`) is used as given, with the usual `-2` suffix on a collision. A `--slug` that is empty, contains `/`, `\` or `..`, or starts with `.` is an error and nothing is written. |
-| `coop work ls [--json] [--all]` | The board: review, implementing, planned, specced, inbox (waiting cards last), each sorted by slug. Parked and done cards only with `--all`, parked ones after the rest and ending `[parked since <date>]`, done ones last. |
+| `coop work add "<text>" [--after S] [--from S] [--title T] [--slug T]` | Create a card with `text` as its `task.md`; prints the slug. `--title` is the card's [short title](#short-titles), and the slug is built from it when `--slug` is not given; an invalid one is an error and nothing is written. `--slug` is a topic to build the slug from (`gh shim` → `<today>-gh-shim`), for when the text is too long to make a good one; one already dated (`2026-11-28-gh-shim`) is used as given, with the usual `-2` suffix on a collision. A `--slug` that is empty, contains `/`, `\` or `..`, or starts with `.` is an error and nothing is written. |
+| `coop work ls [--json] [--all]` | The board: review, implementing, planned, specced, inbox, each ordered high, normal, low, then waiting cards last, then by slug. A card that is not `normal` ends `[high]` or `[low]`. Parked and done cards only with `--all`, parked ones after the rest and ending `[parked since <date>]`, done ones last. |
 | `coop work note <slug> "<text>"` | Append `text` to an inbox card's `task.md` as a paragraph of its own, so a related finding joins that card instead of becoming a sibling. The title stays the first line. Refused for any card past inbox: from `spec.md` on, nothing reads `task.md` back into the design. |
 | `coop work path <slug>` | Print the card's directory, nothing else. |
 | `coop work done <slug>... [--reason R]` | Write `done.md` for every slug. All are checked first, so one typo leaves none closed; an already-done card is left as it is. |
@@ -131,13 +183,11 @@ checkout). Outside any repo it says so and creates nothing.
 | `coop work ledger add --files a,b [--slug S] "<summary>"` | Append one entry to `open.md`, stamped with the current time, and print it. Paths are repo-relative; a `\|`, a newline or a control character in any field is an error, as is a `--slug` naming no card. |
 | `coop work ledger ls` | The open entries, numbered from 1, oldest first. |
 | `coop work ledger close --subject S <n>...` | Move the numbered entries to `closed.md`, each followed by `  ↳ S`, and rewrite `open.md` without them. Prints the closed lines, then `finished: <slug>` for each card no entry still open carries. One bad number and nothing is written. |
-| `coop work launch <slug> [--agent claude\|codex]` | Start a session on the card's next step, exactly as the board's `enter` does ([Launching from a card](#launching-from-a-card)), and print its name. `--agent` names the provider; without it, Claude, or Codex when that is the only one installed, and naming one that is not on `PATH` is an error, not a fallback. Refused, `coop work: <slug> is running in <session>`, while any session in this repo is open on the card, whatever its status or step, except a session that is idle and marked finished (`coop work finished`): the session says its skill ran to the end, which plain idle never proves (a brainstorm writes `spec.md` before you approve it, and an idle sdd may be a question asked in chat), so any other card with a session open advances in that session or after you close it. Also refused for a waiting, parked, review or done card — the board's "launch anyway?" has no CLI form — and, `coop work: <slug> overlaps <other slug>: <path>`, when the plan an sdd launch would run declares a file in its `**Files:**` blocks that another run's manifest holds; a plan with no such blocks is checked against nothing. It finds the tmux server the way `coop hook` does, by the socket named in `$TMUX` (`coop` outside tmux). Nothing is written — plugin, settings — until every refusal check has passed, so a refused launch writes nothing. |
-| `coop work sessions` | One line per session of this repo on coop's socket (its start directory is in this repo; sessions in other repos and hubs are left out): name, card slug (`-` for none), step the session was launched for (`brainstorm`, `plan`, `sdd`; `-` for none), `busy`, `waiting` or `idle`, and age (`12m`, `3h`), tab-separated. `done` reads `idle` — nothing is running either way — and nothing here marks a session seen or writes anything. |
-| `coop work status` | The round with every card classified, read fresh: a `round` line (limit, in flight, free), one numbered line per round entry (disposition, slug, approved step, stage with progress, its session's name, status and age, `after <slug>` for a blocked card), `unreadable` for a `round.md` line it could not parse, `session` for this repo's sessions on no round card, and `offer` for open specced or planned cards outside the round that are neither waiting nor parked. Dispositions: `running` and `stopped` hold a slot; `plan-review`, `review`, `done`, `finished`, `ready`, `blocked`, `parked` and `missing` do not. No `round.md` prints `no round`. A round line that names a provider (see [Codex](#codex)) shows it after the step. Takes no operands, launches nothing, writes nothing and does not create `.coop/commander/`. |
-| `coop work watch [--timeout D]` | Block, polling once a second, classifying the round as `status` does, and exit 0 only when a slot is free and a round card stopped holding a slot, became `ready`, or the limit was raised. It prints one line per trigger: `<disposition> <slug>`, or `limit <old> <new>`. A session going idle on you or resuming, a conversation in a plan session (`plan-review` and back), and anything outside the round wake nothing. After `D` (default `4h`: the heartbeat is what recovers a lost watch, so a short timeout would only be a second idle wake) it prints `timeout`; with no `round.md` it prints `no round` and exits at once. Only this repo's sessions are watched. One watch runs per repo: it creates `.coop/commander/` as `round` does and holds a lock file in it for its lifetime, and a second one prints `running` and exits 0 at once. |
-| `coop work round` | Create the self-ignoring `.coop/commander/` if needed (with its `.gitignore`, and a `commander/` line in `.coop/.dockerignore`); print it. |
-| `coop work approve <slug>` | Record that you approved the card's plan — `/coop:plan` runs it on your yes, just before `coop work finished`. It writes an empty `approved` file in the card's `run/`, so it is machine-local like the run it releases, and it lapses if `plan.md` is edited afterwards. Refused for a card that is not planned. The commander reads it as the release for `/coop:sdd` once the plan's session is gone. |
-| `coop work finished` | Mark the session it runs in as finished — the last step of `/coop:sdd`, `/coop:tdd`, an approved `/coop:plan`, and a `/coop:brainstorm` that ends without handing off. The session list draws that row as a faint `⊘` (a working or waiting status still shows instead) and counts it in the header, and the board's `●` beside a card becomes `⊘` once every session on it is finished: a session there is nothing left to do in, ready to close. It marks only its own pane (`$TMUX_PANE`; an error outside tmux), needs no repo and writes nothing in the store. Typing into the session again, or resuming or clearing it, takes the mark off. |
+| `coop work next` | The cards free to pick up in this repo, ranked, then what was left out and why — see [Picking up a card](#picking-up-a-card) for the rules. Tab-separated lines: `card`, slug, stage (with the board's detail, `planned 7 tasks`), level, the step taking it would start (`brainstorm`, `plan`, `sdd`), short title (`-` for none) and the task text's first line, one per offered card in rank order; `skip`, slug and reason (`session <name>`, `after <slug>`, `overlaps <slug>: <path>`) for each card left out for a reason you can act on; `review` and `parked` with a count, each only when non-zero; and `note` with `sessions not checked: tmux unreachable` when it cannot reach coop's tmux, in which case it lists the cards from the store alone. The calling session never counts as being on a card. Writes nothing. |
+| `coop work take <slug>` | Mark the session it runs in as working on the card: set `@coop_card` and `@coop_step` on its own pane (`$TMUX_PANE`) and clear its finished mark, then print the step. A pane already on the card succeeds whatever the card's stage — say a session the board's `enter` started on a waiting card — and only has its `@coop_step` updated when the card's step changed, as for a session that went from plan to sdd in place; for a card in review or done it writes nothing, prints no step and says so on stderr (`coop work: <slug> is in review: no step left to run`), still exiting 0. One on another card is moved to this one. Otherwise refused, writing nothing, for a card that does not exist, is done, in review, parked or waiting; `coop work: <slug> is running in <session>` while another session in this repo is on it (unless that session is idle and finished); `coop work: <slug> overlaps <other>: <path>` when it would start sdd on a plan touching a file another card holds; when the session's own start directory is in a different repo from the one you ran it in; and `coop work: this session was not started by coop` without a coop pane. Two takes run one at a time, through a lock file in `~/.local/state/coop`, so two sessions taking one card at once cannot both win; nothing is written in the repo. |
+| `coop work priority <slug> high\|normal\|low` | Set the card's [priority](#priority). Refused for a done card. Prompts; see [Permissions](#permissions). |
+| `coop work title <slug> "<title>"` | Set or replace the card's [short title](#short-titles). An empty, over-long or multi-line title is an error. |
+| `coop work finished` | Mark the session it runs in as finished — the last step of `/coop:sdd`, `/coop:tdd`, a `/coop:plan` whose approved plan you chose not to run in that session, and a `/coop:brainstorm` that ends without handing off. The session list draws that row as a faint `⊘` (a working or waiting status still shows instead) and counts it in the header, and the board's `●` beside a card becomes `⊘` once every session on it is finished: a session there is nothing left to do in, ready to close. It marks only its own pane (`$TMUX_PANE`; an error outside tmux), needs no repo and writes nothing in the store. Typing into the session again, resuming or clearing it, or taking a card it was not on with `coop work take`, takes the mark off. |
 
 Flags go before or after the text, either way round. Errors are one line on
 stderr and exit 1; usage mistakes exit 2.
@@ -146,13 +196,15 @@ stderr and exit 1; usage mistakes exit 2.
 
 ```
 review        2026-11-28-gh-shim  shim gh with the host's auth
-inbox         2026-12-01-footer-stale  Footer goes stale after resize
-inbox         2026-12-01-third  third  [from 2026-12-01-footer-stale]
-waiting       2026-12-01-revisit-gh-shim  revisit gh shim  [after 2026-12-01-footer-stale]
+inbox         2026-12-01-footer-goes-stale  Footer goes stale — The footer keeps the old size after a resize  [high]
+inbox         2026-12-01-third  third  [from 2026-12-01-footer-goes-stale]
+waiting       2026-12-01-revisit-gh-shim  revisit gh shim  [after 2026-12-01-footer-goes-stale]
 ```
 
-The title is the first line of the task text. `--json` prints the same cards,
-in the same order, with their stage, directory and headers.
+After the slug comes the card's short title and a dash, when it has one, then
+the first line of the task text. `--json` prints the same cards, in the same
+order, with their stage, directory and headers (`name` is the short title,
+`title` the task text's first line).
 
 The skills never build a card path themselves — they ask `coop work path`,
 `run` or `ledger` and use what comes back. That is what makes the CLI the
@@ -163,15 +215,28 @@ single owner of the layout: if it ever moves, the skills don't change.
 | Skill | Reads | Writes | Hands off to |
 |---|---|---|---|
 | `/coop:brainstorm [slug]` | the request, the repo | a card (`coop work add`), `spec.md` for a project | `/coop:plan` or, after a yes, `/coop:tdd` |
-| `/coop:plan <slug>` | `spec.md` | `plan.md` | `/coop:sdd` |
+| `/coop:plan <slug>` | `spec.md` | `plan.md` | `/coop:sdd`, in the same session if you say so at approval |
 | `/coop:sdd <slug>` | `plan.md` | the code; `run/`; a ledger entry; the follow-up cards you pick | you, for review |
 | `/coop:tdd [slug]` | the request | the code; a ledger entry | you |
 | `/coop:debug` | the failure, the code | the follow-up cards you pick, for problems found on the way | `/coop:tdd` for the fix (inside an `sdd` run, the implementer fixes it), or `/coop:brainstorm` when the cause needs a design change |
 | `/coop:ledger [write \| close]` | `ledger/open.md` | `COMMIT_MSG`; `done.md` for finished cards | you, for the commit |
-| `/coop:commander` | the board, `coop work sessions`, `claims` | `commander/round.md`, only when you approve or edit a round | new sessions, through `coop work launch` |
+| `/coop:work [slug]` | `coop work next` | nothing; it tags its own session with `coop work take` | the card's step skill, in the same session |
 
 None of them runs a git write command, creates a worktree or a branch. You do
 all git.
+
+**The step skills tag their own session.** `/coop:brainstorm`, `/coop:plan`,
+`/coop:sdd` and `/coop:tdd` each run `coop work take <slug>` as soon as they
+know their card — at the start when given a slug, and for a brainstorm that
+files its card, right after `coop work add` — so a session you pointed at a
+card by typing `/coop:sdd <slug>` shows on the board as on it, exactly as one
+that got there through `/coop:work` or the board's `enter`. `/coop:tdd` with no
+card runs nothing. When the take is refused because another session holds the
+card or its files, the skill stops and tells you rather than working beside
+it; outside a coop session it says the card will not show as taken and
+carries on. On any other refusal — the card is waiting, in review, parked or
+done, or the session is in another repo — it tells you what `take` said and
+asks whether to carry on, the card just not showing as taken if you say yes.
 
 ### A small change
 
@@ -211,7 +276,10 @@ way but fixes within its own files and leaves the ledger to the run.
    build from it, and you answer only what it could not settle.
 2. `/coop:plan <slug>` → `plan.md` (**planned**). Every task declares
    `Files:` (exact paths) and `Covering tests:` (one command) — the contract
-   `/coop:sdd` runs on.
+   `/coop:sdd` runs on. Once you say the plan captures what you want, it
+   asks whether to run it now, in this session: on a yes it goes straight
+   into `/coop:sdd`, on a no it marks the session finished and the card
+   comes up, planned, in the next `/coop:work`.
 3. `/coop:sdd <slug>` → writes `run/run.md` with the run's manifest
    (**implementing**), snapshots the before-state into `run/base/`, runs a
    fresh subagent per task gated on its covering tests, and one review over
@@ -236,93 +304,65 @@ card's run has declared any of the same files. A finished run deletes its
 `run.md`, so a claim that is still there is either live or abandoned, and
 only you can say which — the skill asks rather than clearing it.
 
-### The commander
+### Picking up a card
 
-`/coop:commander` is for when you are the bottleneck between steps: a
-session finished and nobody noticed, or nobody remembered which card came
-next. Run it in a session of its own. It reads the board, `coop work
-sessions` and `claims`, and proposes a **round** — an ordered list of
-cards, the step each gets, and how many may be in flight at once (default
-3, because every run shares one working tree). Specced and planned cards
-are eligible by default; an inbox card only if you put it in, since its
-brainstorm opens a session that waits on you. Waiting and parked cards
-never are. Nothing starts until you approve. The round is then written to
-`round.md` in the directory `coop work round` prints, so it survives
-compaction; it is rewritten only when you approve or edit a round. Which
-card is at which step is never stored — every wake reads `coop work
-status`, which works it out again from the cards' stages and the sessions
-tagged with them.
+`/coop:work` answers "what should I work on next" and starts it. Run it in an
+ordinary session: it runs `coop work next`, shows at most the first five cards
+it offers, numbered, each with its short title (or slug), stage, level when not
+`normal`, the step it would get, and a line on what the card is, then what was
+left out and why and how many cards are in review or parked. It recommends
+the first and **always asks** which to take, even with one card. On your pick
+it runs `coop work take <slug>` and invokes the card's step skill —
+`/coop:brainstorm`, `/coop:plan` or `/coop:sdd` — **in the same session**, and
+that skill owns the session from there. `/coop:work <slug>` skips the list and
+takes that card. Working several cards at once is several sessions, each
+running `/coop:work`; it never starts a session, never types into another,
+never runs git, and never runs `done`, `rm`, `park` or `priority`.
 
-A round line is `<slug> <step>`, and may end with a third word, `claude` or
-`codex`, to run that step on that provider; without one the commander uses
-the default (Claude unless you say otherwise).
+Which cards are offered, and in what order, is decided by `coop work next`,
+not by the skill. A card is offered when all of these hold:
 
-From then on it fills free slots in order with `coop work launch`, skipping
-a card whose plan names a file another run has claimed. It wakes on
-`coop work watch`, run in the background; every wake — the watch's or the
-`/loop 30m` heartbeat's — **arms the watch first**, then reads `coop work status`,
-then launches, so nothing that changes while it works is missed. A heartbeat
-that finds the watch still running stops there and says nothing: the watch
-would have woken it had anything changed, so sessions stopped on you are
-listed in the next real wake, not every half hour. Only one
-watch runs per repo; arming one while another is live just prints
-`running`. Each wake ends with a
-short report — finished, in flight, **your turn**, next — or one line when
-nothing changed.
+- its stage is inbox, specced, planned or implementing — review is waiting on
+  you, done is done;
+- it is neither parked nor waiting;
+- no other session in this repo is on it, except one that is idle and marked
+  finished, which has nothing left to do there. Plain idle does not count: a
+  brainstorm writes `spec.md` before you approve it, and an sdd that asked
+  you something in chat reads idle too. A session counts as in this repo by
+  its start directory's git root;
+- when its step would be `sdd`, its plan's declared files (the `**Files:**`
+  blocks) overlap no file another card holds. A card holds the files in its
+  live run manifest (`coop work claims`), and also, while a session is on it
+  for `sdd` and its run has not written a manifest yet, the files its plan
+  declares — that covers the moment between a take and `/coop:sdd` writing
+  `run.md`, when a second session would otherwise be offered an overlapping
+  card. Two free planned cards that overlap each other are both offered;
+  taking one makes the other drop out. A card's own leftover `run.md` is no
+  overlap.
 
-- **Plans are reviewed where they were written.** When a plan run finishes
-  the report says "your turn: review plan in `<session>`". You review it
-  there and approve it there; the session records the approval on the card
-  (`coop work approve`) and marks itself finished, the card turns `ready`, and the commander starts `/coop:sdd` in a session of its
-  own. It never starts sdd on a plan you have not approved, and `coop work
-  launch` refuses a second session on any card whose session is not idle
-  and finished. A plan awaiting your review holds no slot, so a slow review
-  leaves no capacity idle.
-- Closing an approved plan's session before the commander has started the
-  run (every slot was taken) is fine: the approval is on the card, so it
-  still reads `ready`. A plan whose session ended *without* your approval
-  reads `plan-review` with no session, and the report asks you to change
-  its step in `round.md` to `sdd`.
-- Typing into a finished session in the same moment the commander launches
-  on its card gives that card two sessions; the board's `enter` and a
-  launch racing is the same shape.
-- A card already **planned** when you put it in a round counts as reviewed:
-  the commander starts sdd on it in a fresh session.
-- A **brainstorm** session carries its card on to the plan itself once you
-  approve the design; the commander never starts a plan session beside it
-  while that session is open and not finished.
-  Idle at inbox or specced it is waiting on you and holds its slot; idle
-  at planned it is a plan awaiting review, as above; one that ends "leave
-  it for later" reads `finished`, and the report asks you to close it or
-  drop the card. A specced card whose brainstorm session you closed is
-  picked up for plan like any other. One
-  that turns into a small change runs `/coop:tdd` with no
-  `run.md`, so `claims` cannot see it; it holds its slot until review and
-  the report flags it as touching unknown files.
-- `coop work launch` itself refuses a run whose plan overlaps another
-  run's files, so the commander reads no plan. A `ready` card refused for
-  an overlap with a run outside the round is not woken for when that run
-  finishes; it is tried again at the next wake.
-- A worker that goes idle or waiting before its step is done has stopped on
-  you, and is listed under your turn with its session name.
-- A launch refused because a session is open on the card is reported as
-  "your turn: <card> has a session open (<session>)", and the card is
-  skipped that wake; the commander never works around it.
+A planned card is offered for `sdd` whether or not anyone approved its plan in
+its own session: your yes at the moment of taking is the approval. An
+implementing card with no session is a run that was interrupted; it is offered
+like any other, and `/coop:sdd` asks whether to resume or discard it.
 
-It never types into another session, answers a worker's question, closes a
-session, runs git, or runs `coop work done`, `rm` or `park`. Reviews,
-ledger closes and commits stay yours.
+Offers are ranked, first difference wins: level (high, normal, low); then a
+card some other open, unparked card waits on (`after:`) before one nothing
+waits on; then furthest along first (implementing, planned, specced, inbox);
+then oldest, by slug. The session that runs `next` or `take` never counts as
+being on a card, so asking what to do next from a session still on its last
+card does not hide it.
 
-**Refill.** A round usually runs out of cards to launch while something is
-still in flight — two quick cards finish beside one long one. As soon as a
-slot is free and nothing in the round can be launched, the report ends by
-offering the eligible cards that are not in the round yet, each with its
-step: `2 slots free, round has nothing to launch — add <slug> (sdd)?`.
-Nothing launches on the offer. Your yes, or your own pick, adds them to
-`round.md` and they start on the next wake; adding a planned card is its
-approval for sdd, as it is when a round starts. It asks again only when the
-cards it would offer change, and with every slot free the offer is simply
-the next round.
+Two accepted gaps:
+
+- The board's `enter` and a `take` on the same card can **race**: `enter`
+  tags its new session just after creating it, so a take inside that window
+  can succeed beside it and the card gets two sessions. It needs you pressing
+  `enter` on the very card another session is taking, in the same instant.
+  Two takes cannot race each other; they run one at a time.
+- A repo reached by **two spellings** of its path (a symlink and its target)
+  counts as two repos. A session started under one is not seen as on the card
+  by a `next` or `take` run under the other, so the card can be offered and
+  taken twice; run from the path you start sessions in.
 
 ### The ledger and `done`
 
@@ -363,11 +403,11 @@ skill that waits on git, and git is yours.
 
 ## Permissions
 
-Every `coop work` verb **except `done`, `rm` and `park`** is pre-granted — one
+Every `coop work` verb **except `done`, `rm`, `park` and `priority`** is pre-granted — one
 `Bash(coop work <verb> *)` rule each — in the settings file coop injects into
 the sessions it launches, so capturing a card never stops a session to ask.
 The verbs that are run with no arguments at all — `ls`, `claims`, `ledger`,
-`sessions`, `status`, `watch`, `round` and `finished` — also get the exact rule (`Bash(coop work ls)`), so a bare call is
+`finished` and `next` — also get the exact rule (`Bash(coop work ls)`), so a bare call is
 covered whether or not Claude Code's matcher lets the wildcard form match zero
 arguments. Checked against a live `claude` (2.1.336): the wildcard form
 already matches a bare call there, so the exact rule is insurance, not a fix.
@@ -382,38 +422,23 @@ prompts for the same reason and more: what it deletes is gone unless it was
 committed. `park` prompts because it too takes a card out of every session's
 view — a session that found a card inconvenient must not be able to shelve it
 unasked. `unpark` only brings one back, so it is granted, and `note` only adds a
-paragraph to a card `add` could have created, so it is too.
+paragraph to a card `add` could have created, so it is too. `priority` prompts
+because ranking is your call: a session must not be able to move its own card
+up the list. For the same reason `add` has no flag to set a level — `add` is
+granted, so such a flag would be an unprompted way round the prompt.
 
-On Codex the prompt needs help. Those three only write files in the repo, so
+`title` is granted: a title changes nothing about what gets worked or when,
+and sessions need it to name the cards they file. `next` writes nothing, and
+`take` writes only the calling session's own pane options and a lock file
+under `~/.local/state/coop`, outside every repo; neither chooses anything
+about what runs, and no `coop work` verb starts a session. The board's `enter`
+is the only thing that does.
+
+On Codex the prompt needs help. `done`, `rm`, `park` and `priority` only write files in the repo, so
 inside Codex's sandbox they would run with no request at all. In a Codex
 session they refuse there, saying to run them again with escalated
 permissions, and that request is the dialog you see. It guards against a
 slip, not against a session set on getting round it.
-
-**`launch` is granted too, and that one is a decision.** Picking up the next
-card unattended is the commander's whole point, so `launch` cannot stop to
-ask. What bounds it is what it can run: a fixed command — plain `claude`, or plain `codex` when asked for with `--agent`, with the
-next step — on a card that already exists in the repo, never a
-second session on a card that has one open. `sessions` and a refused launch write nothing; `round` and
-`watch` create the self-ignoring `.coop/commander/` (with its `.gitignore`,
-and a `commander/` line in `.coop/.dockerignore`), and `watch` a lock file in
-it. Because `launch` runs
-unprompted, nothing the calling session controls may choose what it starts:
-it ignores `COOP_CLAUDE_CMD`, `COOP_CODEX_CMD`, `COOP_HOOKS`, `COOP_PLUGIN`, `COOP_CONFIG`,
-`COOP_SOCKET`, `HOME` and `XDG_STATE_HOME`, and resolves the plugin,
-settings, toolbox state and `config.json` under your home from the password
-database — a committed `env` block in a repo's `.claude/settings.json`
-reaches a session's environment, and honouring any of those would let a
-cloned repo pick what the next session runs. Two costs follow:
-
-- A hub started with a non-default `-claude-cmd`, or with
-  `XDG_STATE_HOME` set, is **not mirrored** by sessions `coop work launch`
-  starts: they run plain `claude` (or `codex`), with plugin, settings and shims under
-  `~/.local/state/coop`.
-- The board's `enter` and a `coop work launch` on the same card can
-  **race**: the card's tag is set just after the session is created, so two
-  launches inside that window can both start one. It needs you pressing
-  `enter` on the very card the commander is starting, in the same instant.
 
 The skills run each `coop work` call as its own plain command — never inside
 `$(…)` and never chained with `&&` — because a rule names a command as
@@ -430,9 +455,8 @@ are the same files: coop rewrites them as it writes them out, so
 `/coop:plan` becomes `$coop-plan`, linked into `~/.agents/skills`. Codex has no
 plugin prefix, which is why they are `coop-<name>`. They appear in every Codex
 session, including ones you start yourself, and work there with prompts.
-`commander` is not among them, since it leans on Claude Code's `/loop`; the
-commander runs on Claude and can start cards on Codex. `-plugin=false` skips
-the links.
+All of them are there, `$coop-work` included. `-plugin=false` skips the
+links.
 
 On the board, `enter` on a card that would start a session asks
 `start with claude or codex?` when both are installed: `c`, `x`, or `enter`
@@ -442,14 +466,17 @@ Claude left halfway, close its session, press `enter`, and pick the other;
 `sdd` resumes from its progress file. coop still refuses a second session on a
 card that has one open. A conversation does not move, only the card.
 
-`coop work launch <slug> --agent codex` does the same from the CLI, and a
-round line may end `codex` (see [The commander](#the-commander)).
+`$coop-work` in a Codex session takes a card in that session, as
+`/coop:work` does in a Claude one; nothing starts a Codex session but the
+board.
 
-On Codex only `coop work finished`, `sessions` and `status` are approved
-without asking, by `coop hook` rather than a settings file. The verbs that
-only write files in the repo run inside Codex's sandbox and need no
-approval; `launch` and `watch` need out of it, so they ask. `done`, `rm` and
-`park` ask as described under [Permissions](#permissions). What approval
+On Codex only `coop work finished`, `coop work next` and
+`coop work take <slug>` (one valid slug, nothing after it) are approved
+without asking, by `coop hook` rather than a settings file: they need coop's
+tmux, which Codex's sandbox cannot reach, and write nothing under `.coop`. The
+verbs that only write files in the repo, `title` among them, run inside
+Codex's sandbox and need no approval. `done`, `rm`, `park` and `priority` ask
+as described under [Permissions](#permissions). What approval
 means there is in [docs/toolbox.md](toolbox.md#codex-sessions).
 
 ## Resurfacing
@@ -461,10 +488,12 @@ session is told what is open, and the hub has a board.
 
 When coop launches a session, `coop hook` answers its `SessionStart` event
 with a short note: follow-ups for this repo are captured with
-`coop work add "<what and why>" [--after <slug>]` and listed with
-`coop work ls`, then one line per open card — `stage  slug — title`, in board
-order (review, implementing, planned, specced, inbox), a waiting card marked
-with what it waits on. Parked cards are left out and tallied in a last line,
+`coop work add "<what and why>" --title "<short title>" [--after <slug>]` and
+listed with `coop work ls`, then one line per open card — `stage  slug — title`,
+or `stage  short title (slug) — title` for a card with a short title — in
+board order (review, implementing, planned, specced, inbox, high before low
+within each), a card that is not `normal` marked `[high]` or `[low]` and a
+waiting card marked with what it waits on. Parked cards are left out and tallied in a last line,
 `+N parked (coop work ls --all)`. It lists at most 15 cards and ends `…and N more`;
 titles are flattened to one line and cut at 120 characters. The repo is the
 git root of the session's working directory; outside any repo there is no
@@ -490,7 +519,7 @@ cut in the middle, so `enclave-admin` and `enclave-api` stay told apart.
  sprocket-v2 ●  1  ·  ·  2      IMPLEMENTING
  dotfiles       ·  ·  ·  1      ● toolbox-v2                4/9
                                 PLANNED
-                                  arbiter-channels          7 tasks
+                                 ↑Arbiter channels          7 tasks
                                 INBOX
                                   footer-stale-old
                                   revisit-gh-shim      ⏳ toolbox-v2
@@ -503,16 +532,19 @@ cut in the middle, so `enclave-admin` and `enclave-api` stay told apart.
   and inbox counts. Repos with a card in review sort first, then by how much
   is open.
 - On the board, cards sit under REVIEW, IMPLEMENTING, PLANNED, SPECCED and
-  INBOX, then every parked card under PARKED whatever its stage (an empty
-  heading is left out), shown by slug without its date.
-  `●` means a live session was launched on that card.
+  INBOX, high before normal before low within each, then every parked card
+  under PARKED whatever its stage (an empty heading is left out). A card shows
+  as its short title, or as its slug without the date when it has none.
+  `●` means a live session is on that card: one the board launched on it, or
+  one that took it with `coop work take`. The column after it is `↑` for a
+  `high` card and `↓` for a `low` one, blank for `normal`.
 - The right-hand text is the age (`41d`) when the card is parked, `⏳ <card>`
   when it is waiting — either beats the detail, so a blocked card never
   looks free — else the detail (`4/9`
   checkboxes from `run/progress.md` while implementing, `7 tasks` from the
   plan's `### Task` headings when planned). Where a card came from is not on
   the row — it is in the card's `task.md`, which the preview shows — so the
-  slug gets the room.
+  title gets the room.
 - **Waiting and parked cards are listed but not counted.** The numbers in the repo
   column and in the sessions header (`5 sessions · 2 review · 3 inbox`) mean
   "things you could pick up now"; a blocked or parked card is not one.
@@ -528,7 +560,8 @@ cut in the middle, so `enclave-admin` and `enclave-api` stay told apart.
   line breaks inside a list item are kept as written.
 
 The board is read from the store, not kept: it is rescanned every fifth poll
-tick and immediately on opening and after an add, a done, a drop or a park.
+tick and immediately on opening and after an add, a done, a drop, a park, a
+priority change or a title.
 
 | Focus | Key | Action |
 |---|---|---|
@@ -540,6 +573,8 @@ tick and immediately on opening and after an add, a done, a drop or a park.
 | board | `D` | confirm, then mark the card done (`dismissed in coop`) |
 | board | `P` | park the card, or unpark a parked one — no confirm, since the same key undoes it (`parked in coop`) |
 | board | `X` | confirm, then `coop work rm` the card; if open ledger entries carry it, a second confirm names them and its yes is `--force`. An implementing card is refused without asking. |
+| board | `p` | cycle the card's priority normal → high → low → normal — no confirm, since the next press moves it on again |
+| board | `t` | prompt for the card's short title, starting from the current one; `enter` saves, `esc` cancels |
 | either | `+` | prompt for text, `coop work add` in the selected repo |
 | either | `w`, or `esc` from repos | back to sessions |
 
@@ -565,7 +600,8 @@ On a Codex session the same step starts as `$coop-<step> <slug>`; see [Codex](#c
 The new session is named `<repo>-<card without date>`, starts in the repo
 root, and is tagged with the card in a tmux pane option, `@coop_card`, which
 is what the board's `●` reads, and with the step it was launched for in
-`@coop_step`, which `coop work sessions` and `status` read with the session list; anyone on the socket can
+`@coop_step`, which `coop work next` and `take` read with the session list —
+the same two tags `coop work take` sets on a session of yours; anyone on the socket can
 write either, so the worst a forged value does is a wrong `●` or a wrong
 step. Under `-plugin=false` launch still
 starts the session, but it has no `/coop:*` skills, so the slash command it

@@ -304,13 +304,13 @@ func TestEnsureDockerignore(t *testing.T) {
 		if _, err := Add(repo, "x", AddOptions{}, storeNow); err != nil {
 			t.Fatal(err)
 		}
-		if got := readFile(t, path(repo)); got != "work/\nledger/\ncommander/\n" {
+		if got := readFile(t, path(repo)); got != "work/\nledger/\n" {
 			t.Fatalf("got %q", got)
 		}
 	})
 	for name, tc := range map[string]struct{ in, want string }{
-		"no trailing newline": {"secrets", "secrets\nwork/\nledger/\ncommander/\n"},
-		"partial":             {"work/\n", "work/\nledger/\ncommander/\n"},
+		"no trailing newline": {"secrets", "secrets\nwork/\nledger/\n"},
+		"partial":             {"work/\n", "work/\nledger/\n"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			repo := t.TempDir()
@@ -369,45 +369,18 @@ func TestClaims(t *testing.T) {
 	}
 }
 
-func TestRoundDir(t *testing.T) {
-	repo := t.TempDir()
-
-	dir, err := RoundDir(repo)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if dir != filepath.Join(repo, ".coop", "commander") {
-		t.Fatalf("RoundDir = %s", dir)
-	}
-	if got := readFile(t, filepath.Join(dir, ".gitignore")); got != "*\n" {
-		t.Fatalf("commander .gitignore = %q", got)
-	}
-	if got := readFile(t, filepath.Join(repo, ".coop", ".dockerignore")); got != "work/\nledger/\ncommander/\n" {
-		t.Fatalf(".dockerignore = %q", got)
-	}
-
-	writeFile(t, filepath.Join(dir, ".gitignore"), "*\n!keep\n")
-	if _, err := RoundDir(repo); err != nil {
-		t.Fatal(err)
-	}
-	if got := readFile(t, filepath.Join(dir, ".gitignore")); got != "*\n!keep\n" {
-		t.Fatalf("edited .gitignore overwritten: %q", got)
-	}
-}
-
 func TestGrants(t *testing.T) {
 	want := []string{"coop work add", "coop work ls", "coop work path",
 		"coop work run", "coop work claims", "coop work ledger", "coop work unpark",
-		"coop work launch", "coop work sessions", "coop work watch", "coop work round",
-		"coop work finished", "coop work status", "coop work approve",
-		"coop work note"}
+		"coop work finished", "coop work note", "coop work next", "coop work take",
+		"coop work title"}
 	got := Grants()
 	if !reflect.DeepEqual(got, want) {
 		t.Fatalf("got %v", got)
 	}
 	// Each of these hides a card, so each is the human's call.
 	for _, g := range got {
-		for _, v := range []string{"done", "rm", "park"} {
+		for _, v := range []string{"done", "rm", "park", "priority"} {
 			if g == "coop work "+v {
 				t.Fatalf("%s must not be granted", g)
 			}
@@ -419,8 +392,7 @@ func TestGrants(t *testing.T) {
 // a wildcard grant: the exact form only covers the bare call.
 func TestBareGrants(t *testing.T) {
 	want := []string{"coop work ls", "coop work claims", "coop work ledger",
-		"coop work sessions", "coop work watch", "coop work round",
-		"coop work finished", "coop work status"}
+		"coop work finished", "coop work next"}
 	got := BareGrants()
 	if !reflect.DeepEqual(got, want) {
 		t.Fatalf("got %v", got)
@@ -517,16 +489,6 @@ func TestParkedWithoutDate(t *testing.T) {
 	}
 }
 
-func TestRoundFile(t *testing.T) {
-	repo := t.TempDir()
-	if got, want := RoundFile(repo), filepath.Join(repo, ".coop", "commander", "round.md"); got != want {
-		t.Fatalf("got %q, want %q", got, want)
-	}
-	if _, err := os.Stat(filepath.Join(repo, ".coop")); !os.IsNotExist(err) {
-		t.Fatalf("RoundFile created .coop: %v", err)
-	}
-}
-
 func TestNote(t *testing.T) {
 	repo := t.TempDir()
 	mkCard(t, repo, "alpha", "task.md")
@@ -577,5 +539,30 @@ func TestNoteRefusesDesignedCards(t *testing.T) {
 		if got := readFile(t, task); got != before {
 			t.Errorf("%s: task.md = %q", s, got)
 		}
+	}
+}
+
+func TestStoreWritesNoCommanderDir(t *testing.T) {
+	repo := t.TempDir()
+	if _, err := Add(repo, "Sprocket valve", AddOptions{}, storeNow); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(filepath.Join(repo, ".coop", "commander")); !os.IsNotExist(err) {
+		t.Fatalf(".coop/commander exists: %v", err)
+	}
+	ignore := filepath.Join(repo, ".coop", ".dockerignore")
+	if got := readFile(t, ignore); got != "work/\nledger/\n" {
+		t.Fatalf(".dockerignore = %q", got)
+	}
+
+	// Lines are only ever appended, so an operator's own commander/ stays.
+	if err := os.WriteFile(ignore, []byte("commander/\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := Add(repo, "Second", AddOptions{}, storeNow); err != nil {
+		t.Fatal(err)
+	}
+	if got := readFile(t, ignore); got != "commander/\nwork/\nledger/\n" {
+		t.Fatalf(".dockerignore = %q", got)
 	}
 }

@@ -24,9 +24,10 @@ func isWorkCmd(args []string) bool {
 }
 
 func workUsage(w io.Writer) {
-	fmt.Fprintln(w, "usage: coop work <add|ls|path|done|rm|park|unpark|run|claims|ledger|launch|sessions|watch|round|finished|status|approve|note> [args]")
+	fmt.Fprintln(w, "usage: coop work <add|ls|path|done|rm|park|unpark|run|claims|ledger|finished|note|next|take|priority|title> [args]")
 	fmt.Fprintln(w, "       coop work note <slug> <text>")
-	fmt.Fprintln(w, "       coop work launch <slug> [--agent claude|codex]")
+	fmt.Fprintln(w, "       coop work add <text> [--title <short title>]")
+	fmt.Fprintln(w, "       coop work next | take <slug> | priority <slug> high|normal|low | title <slug> <title>")
 	fmt.Fprintln(w, "       coop work ledger <add --files a,b [--slug s] summary|ls|close --subject s n...>")
 }
 
@@ -34,7 +35,7 @@ func workUsage(w io.Writer) {
 // Flags are hand-parsed because package flag stops at the first positional,
 // and a capture reads naturally either way round.
 var workFlags = map[string]map[string]bool{
-	"add":    {"after": true, "from": true, "slug": true},
+	"add":    {"after": true, "from": true, "slug": true, "title": true},
 	"ls":     {"json": false, "all": false},
 	"path":   {},
 	"done":   {"reason": true},
@@ -45,14 +46,12 @@ var workFlags = map[string]map[string]bool{
 	"claims": {},
 	"ledger": {},
 
-	"launch":   {"agent": true},
-	"sessions": {},
-	"watch":    {"timeout": true},
-	"round":    {},
 	"finished": {},
-	"approve":  {},
 	"note":     {},
-	"status":   {},
+	"next":     {},
+	"take":     {},
+	"priority": {},
+	"title":    {},
 	// The ledger's subverbs, dispatched as "ledger <sub>".
 	"ledger add":   {"files": true, "slug": true},
 	"ledger ls":    {},
@@ -109,27 +108,6 @@ var codexSandboxed = func() bool {
 	return err != nil
 }
 
-// launchAgent picks the agent a launch runs: --agent, else Claude unless
-// Codex is the only one installed. An agent that is not on PATH refuses
-// before anything is created, rather than starting a session that dies.
-func launchAgent(name string, stderr io.Writer) (agent.Kind, int) {
-	set := fleetAgents()
-	kind := set.Default()
-	if name != "" {
-		k, ok := agent.Parse(name)
-		if !ok {
-			workUsage(stderr)
-			return "", 2
-		}
-		kind = k
-	}
-	if set.Command(kind) == "" {
-		fmt.Fprintf(stderr, "coop work: %s is not on PATH\n", kind)
-		return "", 1
-	}
-	return kind, 0
-}
-
 func runWorkCLI(args []string, cwd string, now func() time.Time, stdout, stderr io.Writer) int {
 	if len(args) < 2 {
 		workUsage(stderr)
@@ -151,10 +129,12 @@ func runWorkCLI(args []string, cwd string, now func() time.Time, stdout, stderr 
 		return 2
 	}
 	switch verb {
-	case "add", "path", "rm", "park", "unpark", "run", "launch", "approve":
+	case "add", "path", "rm", "park", "unpark", "run":
 		ok = len(pos) == 1
-	case "note":
+	case "note", "priority", "title":
 		ok = len(pos) == 2
+	case "take":
+		ok = len(pos) == 1
 	case "done":
 		ok = len(pos) >= 1
 	case "ledger add":
@@ -182,23 +162,9 @@ func runWorkCLI(args []string, cwd string, now func() time.Time, stdout, stderr 
 	// Guards against a slip: these verbs only write files, so Codex's
 	// sandbox would let them run with no prompt. Failing here makes the
 	// session retry with escalated permissions, which is the prompt.
-	if (verb == "done" || verb == "rm" || verb == "park") && codexSandboxed() {
+	if (verb == "done" || verb == "rm" || verb == "park" || verb == "priority") && codexSandboxed() {
 		fmt.Fprintf(stderr, "coop work: %s asks your partner first: run it again with escalated permissions\n", verb)
 		return 1
-	}
-
-	// Long on purpose: the commander's heartbeat is what recovers a lost
-	// watch, so a short timeout here is a second idle wake for the same job.
-	timeout := 4 * time.Hour
-	if verb == "watch" {
-		if v, set := flags["timeout"]; set {
-			d, err := time.ParseDuration(v)
-			if err != nil {
-				workUsage(stderr)
-				return 2
-			}
-			timeout = d
-		}
 	}
 
 	fail := func(err error) int {
@@ -221,7 +187,7 @@ func runWorkCLI(args []string, cwd string, now func() time.Time, stdout, stderr 
 			return fail(fmt.Errorf("invalid --slug %q", s))
 		}
 		c, err := work.Add(repo, pos[0], work.AddOptions{
-			Slug: flags["slug"], From: flags["from"], After: flags["after"],
+			Slug: flags["slug"], From: flags["from"], After: flags["after"], Title: flags["title"],
 		}, now())
 		if err != nil {
 			return fail(err)
@@ -276,73 +242,57 @@ func runWorkCLI(args []string, cwd string, now func() time.Time, stdout, stderr 
 				fmt.Fprintf(stdout, "  %s\n", p)
 			}
 		}
-	case "launch":
-		kind, code := launchAgent(flags["agent"], stderr)
-		if code != 0 {
-			return code
-		}
-		name, err := fleet.Launch(fleetTmux(), repo, pos[0], func() fleet.LaunchOptions { return fleetLaunchOptions(kind) })
-		var busy *fleet.BusyError
-		if errors.As(err, &busy) {
-			fmt.Fprintf(stderr, "coop work: %s is running in %s\n", pos[0], busy.Session)
-			return 1
-		}
-		var over *fleet.OverlapError
-		if errors.As(err, &over) {
-			fmt.Fprintf(stderr, "coop work: %s overlaps %s: %s\n", pos[0], over.Run, over.Path)
-			return 1
-		}
+	case "next":
+		n, err := fleet.ReadNext(fleetTmux(), repo, os.Getenv("TMUX_PANE"))
 		if err != nil {
 			return fail(err)
 		}
-		fmt.Fprintln(stdout, name)
-	case "approve":
-		if err := work.Approve(repo, pos[0]); err != nil {
-			return fail(err)
+		for _, l := range fleet.FormatNext(n) {
+			fmt.Fprintln(stdout, l)
 		}
-	case "sessions":
-		list, err := fleet.Sessions(fleetTmux(), repo)
-		if err != nil {
-			return fail(err)
-		}
-		for _, s := range list {
-			fmt.Fprintln(stdout, fleet.FormatSession(s, now()))
-		}
-	case "watch":
-		release, err := lockWatch(repo)
-		if errors.Is(err, errWatchRunning) {
-			fmt.Fprintln(stdout, "running")
-			return 0
-		}
+	case "take":
+		release, err := lockTake(fleetHome())
 		if err != nil {
 			return fail(err)
 		}
 		defer release()
-		tm := fleetTmux()
-		lines, err := fleet.Watch(func() (fleet.Status, bool, error) { return fleet.ReadStatus(tm, repo) }, fleetSleep, now, timeout)
-		if err != nil {
+		step, err := fleet.Take(fleetTmux(), repo, pos[0], os.Getenv("TMUX_PANE"))
+		var busy *fleet.BusyError
+		var over *fleet.OverlapError
+		switch {
+		case errors.As(err, &busy):
+			fmt.Fprintf(stderr, "coop work: %s is running in %s\n", pos[0], busy.Session)
+			return 1
+		case errors.As(err, &over):
+			fmt.Fprintf(stderr, "coop work: %s overlaps %s: %s\n", pos[0], over.Run, over.Path)
+			return 1
+		case errors.Is(err, fleet.ErrNoPane):
+			fmt.Fprintln(stderr, "coop work: this session was not started by coop")
+			return 1
+		case err != nil:
 			return fail(err)
 		}
-		for _, l := range lines {
-			fmt.Fprintln(stdout, l)
-		}
-	case "round":
-		dir, err := work.RoundDir(repo)
-		if err != nil {
-			return fail(err)
-		}
-		fmt.Fprintln(stdout, dir)
-	case "status":
-		st, found, err := fleet.ReadStatus(fleetTmux(), repo)
-		if err != nil {
-			return fail(err)
-		}
-		if !found {
-			fmt.Fprintln(stdout, "no round")
+		if step == "" {
+			// A card this pane already carries with nothing left to run:
+			// not a refusal, but an empty line would read as a step.
+			stage := "finished"
+			if c, err := work.Get(repo, pos[0]); err == nil {
+				stage = string(c.Stage)
+				if c.Stage == work.StageReview {
+					stage = "in review"
+				}
+			}
+			fmt.Fprintf(stderr, "coop work: %s is %s: no step left to run\n", pos[0], stage)
 			return 0
 		}
-		for _, l := range fleet.FormatStatus(st, now()) {
-			fmt.Fprintln(stdout, l)
+		fmt.Fprintln(stdout, step)
+	case "priority":
+		if err := work.SetPriority(repo, pos[0], pos[1]); err != nil {
+			return fail(err)
+		}
+	case "title":
+		if err := work.SetTitle(repo, pos[0], pos[1]); err != nil {
+			return fail(err)
 		}
 	case "ledger":
 		dir, err := work.LedgerDir(repo)
@@ -422,6 +372,9 @@ func workLs(repo string, flags map[string]string, stdout io.Writer, fail func(er
 		if ra, rb := stageRank[a.Stage], stageRank[b.Stage]; ra != rb {
 			return ra < rb
 		}
+		if pa, pb := work.PriorityRank(a.Priority), work.PriorityRank(b.Priority); pa != pb {
+			return pa < pb
+		}
 		if a.Waiting != b.Waiting {
 			return !a.Waiting
 		}
@@ -445,7 +398,14 @@ func workLs(repo string, flags map[string]string, stdout io.Writer, fail func(er
 		if c.Waiting && c.Stage == work.StageInbox {
 			label = "waiting"
 		}
-		fmt.Fprintf(stdout, "%-13s %s  %s", label, c.Slug, c.Title)
+		title := c.Title
+		if c.Name != "" {
+			title = c.Name + " — " + title
+		}
+		fmt.Fprintf(stdout, "%-13s %s  %s", label, c.Slug, title)
+		if c.Priority != "" {
+			fmt.Fprintf(stdout, "  [%s]", c.Priority)
+		}
 		switch {
 		case c.Parked && c.ParkedOn != "":
 			fmt.Fprintf(stdout, "  [parked since %s]", c.ParkedOn)

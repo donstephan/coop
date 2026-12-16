@@ -9,7 +9,7 @@ import (
 	"testing"
 )
 
-var codexNames = []string{"brainstorm", "debug", "init", "ledger", "plan", "sdd", "tdd"}
+var codexNames = []string{"brainstorm", "debug", "init", "ledger", "plan", "sdd", "tdd", "work"}
 
 func TestWriteCodexSkills(t *testing.T) {
 	home := t.TempDir()

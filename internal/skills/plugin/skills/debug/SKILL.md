@@ -250,11 +250,12 @@ your recommendation, `card`, `note <slug>` (join that inbox card) or
 `all`, `none`, or "as recommended". For each new card they pick, run
 
 ```bash
-coop work add "<the work, in a line>"
+coop work add "<the work, in a line>" --title "<short title>"
 ```
 
-with `--from <slug>` when the session is working on a card; it prints
-the new card's slug. Then, once per problem in it — and for an item
+with `<short title>` a few words a person would recognise the card by, at
+most 50 characters, and `--from <slug>` when the session is working on a
+card; it prints the new card's slug. Then, once per problem in it — and for an item
 joining an existing inbox card, this alone —
 
 ```bash

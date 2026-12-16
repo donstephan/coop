@@ -73,16 +73,17 @@ func readSkill(t *testing.T, dir, name string) string {
 // The skills that end a card's step mark their session finished as the
 // last thing they do, so the hub can dim a session there is nothing left
 // in. sdd and tdd mark after their ledger entry, never before, or a run
-// that fails between the two reads as finished. The others never mark:
-// the commander and the ledger run alongside the work rather than end it,
-// and debug and init hand off or stop without ending a card's step.
+// that fails between the two reads as finished; work marks only when it
+// finds nothing to take. The others never mark: the ledger runs alongside
+// the work rather than ending it, and debug and init hand off or stop
+// without ending a card's step.
 func TestFinishedMark(t *testing.T) {
 	dir := filepath.Join(t.TempDir(), "plugin")
 	if err := WritePlugin(dir); err != nil {
 		t.Fatal(err)
 	}
 	const mark = "coop work finished"
-	for _, name := range []string{"sdd", "tdd", "plan", "brainstorm"} {
+	for _, name := range []string{"sdd", "tdd", "plan", "brainstorm", "work"} {
 		skill := readSkill(t, dir, name)
 		at := strings.LastIndex(skill, mark)
 		if at < 0 {
@@ -96,7 +97,7 @@ func TestFinishedMark(t *testing.T) {
 			t.Errorf("%s: %q is not run as a plain command", name, mark)
 		}
 	}
-	for _, name := range []string{"commander", "ledger", "debug", "init"} {
+	for _, name := range []string{"ledger", "debug", "init"} {
 		if strings.Contains(readSkill(t, dir, name), mark) {
 			t.Errorf("%s: SKILL.md runs %q", name, mark)
 		}

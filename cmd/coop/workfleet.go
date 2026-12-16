@@ -2,68 +2,21 @@
 package main
 
 import (
-	"errors"
 	"os"
-	"os/exec"
 	"os/user"
 	"path/filepath"
 	"syscall"
-	"time"
 
-	"coop/internal/agent"
 	"coop/internal/fleet"
 	"coop/internal/hub"
-	"coop/internal/skills"
-	"coop/internal/toolbox"
-	"coop/internal/work"
 )
 
-// cliLauncher is the launcher for `coop work launch`, which runs inside a
-// session's pane. Its paths come from home, the password database's, and
-// nothing here reads the environment — the per-repo settings file and
-// the toolbox's shim directory included: the pane's environment is the
-// session's to set (an env block in a repo's .claude/settings.json is
-// enough), and a launch that honoured XDG_STATE_HOME would let a repo
-// point the next session's plugin and settings at files of its own.
-func cliLauncher(home, exe string, toolboxCmd func(dir, cmd string) string) launcher {
-	state := filepath.Join(home, ".local", "state", "coop")
-	pluginDir := filepath.Join(state, "plugin")
-	if err := skills.WritePlugin(pluginDir); err != nil {
-		pluginDir = ""
-	}
-	global := filepath.Join(state, "hooks-settings.json")
-	if exe == "" {
-		global = ""
-	} else if err := hub.WriteSessionSettings(global, exe, pluginDir, work.Grants(), work.BareGrants()...); err != nil {
-		global = ""
-	}
-	return launcher{
-		hooks:          exe != "",
-		exe:            exe,
-		globalSettings: global,
-		pluginDir:      pluginDir,
-		toolboxCmd:     toolboxCmd,
-		settingsFor: func(repo, exe string) string {
-			return sessionSettingsPath(home, repo, exe, pluginDir)
-		},
-		codexGrants: func(repo string) string { return toolbox.CodexGrantsEnv(home, repo) },
-	}
-}
-
-// cliConfigPath is config.json under home, the password database's.
-func cliConfigPath(home string) string {
-	return filepath.Join(home, ".config", "coop", "config.json")
-}
-
-// The seams `coop work launch|sessions|watch` run through; tests replace them.
+// The seams the fleet verbs run through; tests replace them.
 var (
-	fleetTmux          = func() fleet.Tmux { return &hub.ExecTmux{Socket: hookSocket(os.Getenv("TMUX"))} }
-	fleetLaunchOptions = realFleetLaunchOptions
-	// fleetAgents is which agents are installed. The caller's PATH can only
-	// choose between two fixed commands, never name one.
-	fleetAgents = func() agent.Set { return agent.Detect("claude", "codex", exec.LookPath) }
-	fleetHome   = passwdHome
-	fleetSleep  = time.Sleep
+	// fleetTmux is the tmux behind `coop work next|take|finished`. The socket
+	// comes from $TMUX as coop hook's does: it picks which server, not what runs.
+	fleetTmux = func() fleet.Tmux { return &hub.ExecTmux{Socket: hookSocket(os.Getenv("TMUX"))} }
+	fleetHome = passwdHome
 )
 
 // passwdHome is the password database's home, falling back to $HOME only
@@ -77,54 +30,21 @@ func passwdHome() string {
 	return home
 }
 
-// realFleetLaunchOptions resolves home through fleetHome and the
-// agent command to plain "claude" or "codex": nothing the calling session's
-// environment says may choose what a launch runs. It writes the plugin and
-// settings files, so only fleet.Launch calls it, and only once a launch has
-// passed every refusal. Of the other fleet verbs, round and watch create
-// .coop/commander/ (with its .gitignore, and a commander/ line in
-// .coop/.dockerignore) and watch its lock in it; sessions and a refused
-// launch write nothing.
-func realFleetLaunchOptions(kind agent.Kind) fleet.LaunchOptions {
-	home := fleetHome()
-	exe, err := os.Executable()
-	if err != nil {
-		exe = ""
+// lockTake serialises takes across sessions: a blocking flock on
+// take.lock under home's coop state directory (~/.local/state/coop),
+// which is outside every repo so an approved Codex take writes nothing a
+// session could have symlinked.
+func lockTake(home string) (release func(), err error) {
+	dir := filepath.Join(home, ".local", "state", "coop")
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		return nil, err
 	}
-	tb, err := newToolboxCmd(home, cliConfigPath(home), true)
-	if err != nil {
-		tb = nil
-	}
-	l := cliLauncher(home, exe, tb)
-	if kind == agent.Codex {
-		// A link that cannot be made is skipped, not fatal: the session
-		// still starts and merely lacks that skill.
-		_, _ = skills.WriteCodexSkills(home)
-		return fleet.LaunchOptions{Agent: agent.Codex, Cmd: "codex", Wrap: l.codex}
-	}
-	return fleet.LaunchOptions{Agent: agent.Claude, Cmd: "claude", Wrap: l.command}
-}
-
-// errWatchRunning says another `coop work watch` holds the repo's lock.
-var errWatchRunning = errors.New("watch already running")
-
-// lockWatch takes the repo's watch lock without waiting, so one watch runs
-// per repo however many wakes arm one: the lock is held until release (or
-// the process exits) and a second taker gets errWatchRunning.
-func lockWatch(repo string) (release func(), err error) {
-	dir, err := work.RoundDir(repo)
+	f, err := os.OpenFile(filepath.Join(dir, "take.lock"), os.O_RDWR|os.O_CREATE, 0o644)
 	if err != nil {
 		return nil, err
 	}
-	f, err := os.OpenFile(filepath.Join(dir, ".watch.lock"), os.O_RDWR|os.O_CREATE, 0o644)
-	if err != nil {
-		return nil, err
-	}
-	if err := syscall.Flock(int(f.Fd()), syscall.LOCK_EX|syscall.LOCK_NB); err != nil {
+	if err := syscall.Flock(int(f.Fd()), syscall.LOCK_EX); err != nil {
 		f.Close()
-		if errors.Is(err, syscall.EWOULDBLOCK) {
-			return nil, errWatchRunning
-		}
 		return nil, err
 	}
 	return func() { f.Close() }, nil

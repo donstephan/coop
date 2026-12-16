@@ -341,7 +341,7 @@ func main() {
 	// harmless — a command in that window finds the host's tool, as it
 	// would today.
 	var toolboxCmd func(dir, cmd string) string
-	if tc, err := newToolboxCmd(passwdHome(), *configPath, false); err != nil {
+	if tc, err := newToolboxCmd(passwdHome(), *configPath); err != nil {
 		fmt.Fprintln(os.Stderr, "coop: toolbox:", err)
 	} else if tc != nil {
 		toolboxCmd = tc
@@ -388,8 +388,10 @@ func main() {
 			Park: func(repo, slug string) error {
 				return work.Park(repo, slug, "parked in coop", time.Now())
 			},
-			Unpark: work.Unpark,
-			Coop:   exe, // "" when unresolved: the preview pages raw text
+			Unpark:   work.Unpark,
+			Priority: work.SetPriority,
+			Title:    work.SetTitle,
+			Coop:     exe, // "" when unresolved: the preview pages raw text
 		})
 	final, err := tea.NewProgram(m, tea.WithAltScreen(), tea.WithReportFocus(),
 		tea.WithMouseCellMotion()).Run()

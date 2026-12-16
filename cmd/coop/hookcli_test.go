@@ -200,10 +200,12 @@ func TestCodexHookApproves(t *testing.T) {
 		resolves, want  bool
 	}{
 		{"work finished", "Bash", "coop work finished", nil, false, true},
-		{"work sessions", "Bash", "coop work sessions", nil, false, true},
-		{"work status", "Bash", "coop work status", nil, false, true},
-		{"operand", "Bash", "coop work status x", nil, false, false},
-		{"quoted into one word", "Bash", "coop 'work status'", nil, false, false},
+		{"work next", "Bash", "coop work next", nil, false, true},
+		{"work take", "Bash", "coop work take 2026-01-02-alpha", nil, false, true},
+		{"work sessions asks", "Bash", "coop work sessions", nil, false, false},
+		{"work status asks", "Bash", "coop work status", nil, false, false},
+		{"operand", "Bash", "coop work next x", nil, false, false},
+		{"quoted into one word", "Bash", "coop 'work next'", nil, false, false},
 		{"add asks", "Bash", "coop work add x", nil, false, false},
 		{"ledger add asks", "Bash", "coop work ledger add --files a.go x", nil, false, false},
 		{"approve asks", "Bash", "coop work approve alpha", nil, false, false},
@@ -225,9 +227,9 @@ func TestCodexHookApproves(t *testing.T) {
 		runHookCLI([]string{"hook", "codex"}, bytes.NewReader(in), &out, func(k string) string { return env[k] })
 		return out.String()
 	}
-	for _, input := range []any{nil, "coop work status", 7, []string{"coop work status"},
+	for _, input := range []any{nil, "coop work next", 7, []string{"coop work next"},
 		map[string]any{"command": []string{"coop", "work", "status"}},
-		map[string]any{"Command": "coop work status"}} {
+		map[string]any{"Command": "coop work next"}} {
 		if got := run("Bash", input); got != "" {
 			t.Errorf("input %v: stdout = %q, want empty", input, got)
 		}
@@ -260,7 +262,7 @@ func TestCodexHookApproves(t *testing.T) {
 func TestCodexSessionNote(t *testing.T) {
 	oldS, oldW := sessionNote, workNote
 	t.Cleanup(func() { sessionNote, workNote = oldS, oldW })
-	const tail = "coop's skills are named $coop-brainstorm, $coop-plan, $coop-sdd, $coop-tdd, $coop-debug, $coop-ledger and $coop-init."
+	const tail = "coop's skills are named $coop-brainstorm, $coop-plan, $coop-sdd, $coop-tdd, $coop-debug, $coop-ledger, $coop-work and $coop-init."
 	context := func(args []string) string {
 		var out bytes.Buffer
 		in := `{"hook_event_name":"SessionStart","source":"startup"}`
@@ -327,14 +329,14 @@ func TestCodexHookAsksWhenSetupCannotBeTrusted(t *testing.T) {
 	if got := run("PermissionRequest", "go test ./..."); got == "" {
 		t.Fatalf("baseline: go test should be approved")
 	}
-	if got := run("PermissionRequest", "coop work status"); got == "" {
-		t.Fatalf("baseline: coop work status should be approved")
+	if got := run("PermissionRequest", "coop work next"); got == "" {
+		t.Fatalf("baseline: coop work next should be approved")
 	}
 	for _, event := range []string{"PreToolUse", "PostToolUse", "UserPromptSubmit", "Stop", ""} {
 		if got := run(event, "go test ./..."); got != "" {
 			t.Errorf("%q event: stdout = %q, want empty", event, got)
 		}
-		if got := run(event, "coop work status"); got != "" {
+		if got := run(event, "coop work next"); got != "" {
 			t.Errorf("%q event (work verb): stdout = %q, want empty", event, got)
 		}
 	}
@@ -342,12 +344,12 @@ func TestCodexHookAsksWhenSetupCannotBeTrusted(t *testing.T) {
 	if got := run("PermissionRequest", "go test ./..."); got != "" {
 		t.Errorf("toolbox off: stdout = %q, want empty", got)
 	}
-	if got := run("PermissionRequest", "coop work status"); got == "" {
+	if got := run("PermissionRequest", "coop work next"); got == "" {
 		t.Errorf("toolbox off: a coop work verb does not depend on it, want approved")
 	}
 	toolboxErr = nil
 	coopSelf = false
-	if got := run("PermissionRequest", "coop work status"); got != "" {
+	if got := run("PermissionRequest", "coop work next"); got != "" {
 		t.Errorf("coop is not this binary: stdout = %q, want empty", got)
 	}
 	if got := run("PermissionRequest", "go test ./..."); got == "" {
@@ -503,5 +505,38 @@ func TestCodexHookRowHandling(t *testing.T) {
 	send([]string{"hook"}, sub)
 	if status() != "busy" {
 		t.Errorf("claude PostToolUse left the row %q, want busy", status())
+	}
+}
+
+func TestCodexApprovesWorkVerbs(t *testing.T) {
+	oldC, oldT := codexCoopIsSelf, codexToolboxOn
+	t.Cleanup(func() { codexCoopIsSelf, codexToolboxOn = oldC, oldT })
+	codexCoopIsSelf = func(string) bool { return true }
+	codexToolboxOn = func() error { return nil }
+	cases := map[string]bool{
+		"coop work finished":              true,
+		"coop work next":                  true,
+		"coop work take 2026-01-02-alpha": true,
+		"coop work take":                  false,
+		"coop work take a b":              false,
+		"coop work take ../x":             false,
+		"coop work sessions":              false,
+		"coop work status":                false,
+		"coop work priority a high":       false,
+		"coop work title a b":             false,
+	}
+	for cmd, want := range cases {
+		in, _ := json.Marshal(map[string]any{
+			"hook_event_name": "PermissionRequest", "tool_name": "Bash",
+			"tool_input": map[string]string{"command": cmd},
+		})
+		var p hub.HookPayload
+		if err := json.Unmarshal(in, &p); err != nil {
+			t.Fatal(err)
+		}
+		p.Event = "PermissionRequest"
+		if got := codexApproves(p, func(string) string { return "/usr/bin" }); got != want {
+			t.Errorf("%q approved = %v, want %v", cmd, got, want)
+		}
 	}
 }

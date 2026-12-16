@@ -102,8 +102,11 @@ type Model struct {
 	confirmKillAll int    // working-session count at arm time; 0 = disarmed
 
 	workAdding      bool   // work mode: the add-card prompt is up
-	workText        string // text typed into that prompt
+	workText        string // text typed into that prompt or the title prompt
 	workAddRepo     string // the repo that prompt adds to, fixed when it opens
+	workTitling     bool   // work mode: the card-title prompt is up
+	workTitleRepo   string // the repo of the card it titles, fixed when it opens
+	workTitleSlug   string // that card's slug
 	confirmDone     string // card slug armed for dismissal; "" = disarmed
 	confirmDoneRepo string // the repo that card lives in
 	confirmDrop     string // card slug armed for removal; "" = disarmed
@@ -733,11 +736,16 @@ func (m Model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 				verb = "park: "
 			case msg.unparking:
 				verb = "unpark: "
+			case msg.prioritized:
+				verb = "priority: "
+			case msg.titling:
+				verb = "title: "
 			}
 			m.actionErr = verb + msg.err.Error()
 			return m, nil
 		}
 		m.workAdding, m.workText, m.workAddRepo = false, "", ""
+		m.workTitling, m.workTitleRepo, m.workTitleSlug = false, "", ""
 		m.scanDue = true
 		return m, m.poll()
 
@@ -877,7 +885,7 @@ func (m Model) handleMouse(msg tea.MouseMsg) (tea.Model, tea.Cmd) {
 		borderCmd = m.setBorderCmd(false)
 	}
 	if m.confirmQuit || m.confirmKillAll > 0 || m.confirmKill != "" ||
-		m.workAdding || m.confirmDone != "" || m.confirmDrop != "" || m.confirmLaunch != "" || m.confirmAgent != "" {
+		m.workAdding || m.workTitling || m.confirmDone != "" || m.confirmDrop != "" || m.confirmLaunch != "" || m.confirmAgent != "" {
 		return m, borderCmd
 	}
 	if m.workMode {
@@ -1028,6 +1036,9 @@ func (m Model) handleKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 
 	if m.workAdding {
 		return m.handleWorkAddKey(msg)
+	}
+	if m.workTitling {
+		return m.handleWorkTitleKey(msg)
 	}
 
 	// Armed card dismissal: y marks it done; anything else disarms and is
@@ -2012,6 +2023,14 @@ func (m Model) viewFooter() string {
 	case m.workAdding:
 		hints = []string{"enter add", "esc cancel"}
 		prompt := footStyle.Render("add to "+m.workAddRepoName()+": ") + m.workText + "▌"
+		foot := prompt + "\n" + flowHints(hints, inner)
+		if box != "" {
+			foot = box + "\n\n" + foot
+		}
+		return foot
+	case m.workTitling:
+		hints = []string{"enter save", "esc cancel"}
+		prompt := footStyle.Render("title "+work.ShortSlug(m.workTitleSlug)+": ") + m.workText + "▌"
 		foot := prompt + "\n" + flowHints(hints, inner)
 		if box != "" {
 			foot = box + "\n\n" + foot

@@ -13,6 +13,19 @@ Write the test first. Watch it fail. Write minimal code to pass.
 
 **Violating the letter of the rules is violating the spirit of the rules.**
 
+**With a card slug** (`/coop:tdd <slug>`, or one handed over by
+`/coop:brainstorm` or `/coop:debug`), first run `coop work take <slug>`
+as its own Bash command. It marks this session as working on the card,
+and changes nothing when this session already holds it. If it refuses
+because another session holds the card (`is running in <session>`) or
+its files (`overlaps`), stop and tell your partner rather than working
+beside it. If it says this session was not started by coop, say in a
+line that the card will not show as taken, and carry on.
+On any other refusal (the card is waiting, in review, parked or done, or
+this session is in another repo), tell your partner in a line what
+`take` said and ask whether to carry on; on a yes, carry on — the card
+just will not show as taken. With no slug, run nothing.
+
 ## When to Use
 
 **Always:**

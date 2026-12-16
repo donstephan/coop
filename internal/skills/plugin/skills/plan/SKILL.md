@@ -13,6 +13,8 @@ Write implementation plans for an engineer who has not seen this codebase or thi
 
 **Which card:** the slug you were invoked with (`/coop:plan <slug>`). With none, run `coop work ls`, show your human partner the cards, and ask which one to plan.
 
+**Take the card:** once you know the slug, run `coop work take <slug>` as its own Bash command. It marks this session as working on the card, and changes nothing when this session already holds it. If it refuses because another session holds the card (`is running in <session>`) or its files (`overlaps`), stop and tell your partner rather than working beside it. If it says this session was not started by coop, say in a line that the card will not show as taken, and carry on. On any other refusal (the card is waiting, in review, parked or done, or this session is in another repo), tell your partner in a line what `take` said and ask whether to carry on; on a yes, carry on — the card just will not show as taken.
+
 **Where it reads and writes:** run `coop work path <slug>` as its own Bash command (never inside `$(…)`, never chained with `&&`; coop lets it run without a prompt only as a plain command). Read `spec.md` from the directory it prints and save the plan as `plan.md` in that same directory. Never build the path yourself.
 
 **No git write commands.** The plan never tells anyone to commit, stage or branch; your human partner does all git.
@@ -195,10 +197,10 @@ before anything is implemented. Then name the next step:
 
 There is no choice of execution method: `/coop:sdd` is how a plan runs.
 
-Once your partner says the plan captures what they want, record that with
-`coop work approve <slug>`, run as its own command: it is what lets the
-run start later even after this session is closed. Then mark this
-session finished, with one more command run on its own: `coop work finished`.
-It tells coop's session list there is nothing left to do here — the run
-starts in a session of its own — and your partner typing into this one
-again clears it.
+Once your partner says the plan captures what they want, ask whether to
+run it now, in this session. On a yes, invoke `/coop:sdd <slug>`, and do
+not mark this session finished: `/coop:sdd` does that when it ends. On a
+no, mark this session finished, with one command run on its own:
+`coop work finished`. It tells coop's session list there is nothing left
+to do here, and your partner typing into this one again clears it. Say
+that the card will come up, planned, in the next `/coop:work`.

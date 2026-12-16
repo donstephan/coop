@@ -6,7 +6,7 @@ import (
 	"unicode"
 )
 
-const noteHead = "Follow-ups for this repo are captured with: coop work add \"<what and why>\" [--after <slug>]\n" +
+const noteHead = "Follow-ups for this repo are captured with: coop work add \"<what and why>\" --title \"<short title>\" [--after <slug>]\n" +
 	"Open work in this repo is listed with: coop work ls"
 
 func TestSessionNoteNoCards(t *testing.T) {
@@ -104,5 +104,31 @@ func TestSessionNoteOnlyParked(t *testing.T) {
 	boardCard(t, r, "2026-12-01-b", "parked.md")
 	if got, want := SessionNote(r), noteHead+"\n\n+1 parked (coop work ls --all)"; got != want {
 		t.Fatalf("got %q want %q", got, want)
+	}
+}
+
+func TestSessionNoteShowsTitleAndPriority(t *testing.T) {
+	r := boardRepo(t, "alpha")
+	boardCard(t, r, "2026-12-01-a")
+	writeTask(t, r, "2026-12-01-a", "Clean the images\n")
+	if err := SetTitle(r, "2026-12-01-a", "Toolbox image cleanup"); err != nil {
+		t.Fatal(err)
+	}
+	if err := SetPriority(r, "2026-12-01-a", "high"); err != nil {
+		t.Fatal(err)
+	}
+	boardCard(t, r, "2026-12-01-b")
+	writeTask(t, r, "2026-12-01-b", "Plain thing\n")
+	got := SessionNote(r)
+	for _, want := range []string{
+		"inbox        Toolbox image cleanup (2026-12-01-a) — Clean the images [high]",
+		"inbox        2026-12-01-b — Plain thing",
+	} {
+		if !strings.Contains(got, want+"\n") && !strings.HasSuffix(got, want) {
+			t.Fatalf("missing %q in %q", want, got)
+		}
+	}
+	if !strings.HasPrefix(got, noteHead) {
+		t.Fatalf("head: %q", got)
 	}
 }

@@ -336,14 +336,15 @@ printed and the dialog appears as usual.
   redirect, `$VAR`, a glob, a leading `VAR=`, a newline or a path in front of
   the name (`/usr/bin/go`) is never approved. `go test ./... | tail -1` asks.
 - Its leading words match a command the session was launched with, or it is
-  exactly `coop work finished`, `coop work sessions` or `coop work status`.
-  The other `coop work` verbs run inside the sandbox unasked when they only
-  touch files in the repo, and ask when they need out of it.
+  exactly `coop work finished`, `coop work next` or `coop work take <slug>`
+  with one valid card slug and nothing after it. The other `coop work` verbs
+  run inside the sandbox unasked when they only touch files in the repo, and
+  ask when they need out of it.
 - For a toolbox command, the session's `PATH` really resolves that name to
   the repo's shim, neither file above has changed since launch, and the
   toolbox is still on: switched off in `config.json`, or a `config.json` that
   no longer parses, makes the shim run the host's copy, so those ask.
-- For the three `coop work` verbs, the first `coop` on the hook's `PATH` is
+- For those `coop work` verbs, the first `coop` on the hook's `PATH` is
   the running binary, so a `coop` planted in a directory the session can write
   ahead of it asks instead of running.
 

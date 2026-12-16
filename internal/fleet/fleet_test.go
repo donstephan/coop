@@ -132,3 +132,16 @@ func TestStartTagsAgent(t *testing.T) {
 		t.Errorf("claude pane tagged with an agent: %v", f.opts)
 	}
 }
+
+func TestStatusWord(t *testing.T) {
+	for s, want := range map[hub.Status]string{
+		hub.StatusWorking:    "busy",
+		hub.StatusNeedsInput: "waiting",
+		hub.StatusIdle:       "idle",
+		hub.StatusDone:       "idle",
+	} {
+		if got := StatusWord(s); got != want {
+			t.Errorf("StatusWord(%v) = %q, want %q", s, got, want)
+		}
+	}
+}

@@ -18,7 +18,7 @@ func SessionNote(repo string) string {
 		return ""
 	}
 	lines := []string{
-		`Follow-ups for this repo are captured with: coop work add "<what and why>" [--after <slug>]`,
+		`Follow-ups for this repo are captured with: coop work add "<what and why>" --title "<short title>" [--after <slug>]`,
 		"Open work in this repo is listed with: coop work ls",
 	}
 	// Parked cards are a decided "not now": a tally says they exist, and
@@ -41,7 +41,14 @@ func SessionNote(repo string) string {
 				lines = append(lines, fmt.Sprintf("…and %d more", len(cards)-noteMaxCards))
 				break
 			}
-			line := fmt.Sprintf("%-12s %s — %s", c.Stage, c.Slug, OneLine(c.Title, noteMaxTitle))
+			who := c.Slug
+			if c.Name != "" {
+				who = fmt.Sprintf("%s (%s)", c.Name, c.Slug)
+			}
+			line := fmt.Sprintf("%-12s %s — %s", c.Stage, who, OneLine(c.Title, noteMaxTitle))
+			if c.Priority != "" {
+				line += " [" + c.Priority + "]"
+			}
 			if c.Waiting {
 				line += " [waits on " + c.After + "]"
 			}

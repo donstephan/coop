@@ -26,23 +26,24 @@ const (
 )
 
 type Card struct {
-	Slug    string `json:"slug"`
-	Dir     string `json:"dir"`
-	Stage   Stage  `json:"stage"`
-	Title   string `json:"title"` // first non-empty body line of task.md
-	From    string `json:"from,omitempty"`
-	After   string `json:"after,omitempty"`
-	Waiting bool   `json:"waiting,omitempty"` // not done, After set, that card exists and is not done
+	Slug  string `json:"slug"`
+	Dir   string `json:"dir"`
+	Stage Stage  `json:"stage"`
+	Title string `json:"title"` // first non-empty body line of task.md
+	// Name is the short title from task.md's header, empty when none;
+	// Priority is "high" or "low", empty for normal.
+	Name     string `json:"name,omitempty"`
+	Priority string `json:"priority,omitempty"`
+	From     string `json:"from,omitempty"`
+	After    string `json:"after,omitempty"`
+	Waiting  bool   `json:"waiting,omitempty"` // not done, After set, that card exists and is not done
 	// Parked is parked.md existing: a decided "not now" that sits beside
 	// the stage rather than replacing it. ParkedOn is that file's date line,
 	// empty when the line is not a date.
 	Parked   bool   `json:"parked,omitempty"`
 	ParkedOn string `json:"parked_on,omitempty"`
 	Detail   string `json:"detail,omitempty"` // "4/9" implementing, "7 tasks" planned
-	// Approved is the human's yes to the plan as it stands, recorded by
-	// Approve; only ever true for a planned card.
-	Approved bool   `json:"approved,omitempty"`
-	Preview  string `json:"-"` // file the board previews for this card
+	Preview  string `json:"-"`                // file the board previews for this card
 }
 
 const maxSlug = 80
@@ -136,37 +137,76 @@ func stageOf(dir string, inLedger bool) Stage {
 	return StageInbox
 }
 
-// parseTask reads the optional from:/after: header and the title. A header
-// value that is not a valid slug is dropped rather than trusted, since After
-// is later used to look up a directory. A leading blank line is an empty
-// header, which is how Add keeps text that merely looks like one. The file is
-// read whole, since a line-length limit would silently lose the title.
-func parseTask(path string) (from, after, title string) {
+// taskHeader is task.md's optional header. Name is the short title, kept
+// apart from Title, the first body line.
+type taskHeader struct{ From, After, Priority, Name, Title string }
+
+// splitTask cuts task.md into its header lines and the body after them. The
+// header is the leading run of from:/after:/priority:/title: lines (any
+// order, so an older or newer file still reads), then one blank separator if
+// there is one; a leading blank line alone is the empty header Add writes to
+// keep text that merely looks like one.
+func splitTask(raw string) (header []string, body string) {
+	rest := raw
+	for rest != "" {
+		line, tail, _ := strings.Cut(rest, "\n")
+		if !headerKey(strings.TrimSpace(line)) {
+			break
+		}
+		header = append(header, strings.TrimSpace(line))
+		rest = tail
+	}
+	if line, tail, _ := strings.Cut(rest, "\n"); strings.TrimSpace(line) == "" && rest != "" {
+		rest = tail
+	}
+	return header, rest
+}
+
+func headerKey(line string) bool {
+	for _, k := range []string{"from:", "after:", "priority:", "title:"} {
+		if strings.HasPrefix(line, k) {
+			return true
+		}
+	}
+	return false
+}
+
+// parseTask reads the optional header and the title. A header value that is
+// not valid is dropped rather than trusted: After is later used to look up a
+// directory. The file is read whole, since a line-length limit would
+// silently lose the title.
+func parseTask(path string) (h taskHeader) {
 	raw, err := os.ReadFile(path)
 	if err != nil {
 		return
 	}
-	inHeader := true
-	for _, line := range strings.Split(string(raw), "\n") {
-		line = strings.TrimSpace(line)
-		if inHeader {
-			if v, ok := strings.CutPrefix(line, "from:"); ok {
-				if v = strings.TrimSpace(v); ValidSlug(v) {
-					from = v
-				}
-				continue
+	lines, body := splitTask(string(raw))
+	for _, line := range lines {
+		k, v, _ := strings.Cut(line, ":")
+		v = strings.TrimSpace(v)
+		switch k {
+		case "from":
+			if ValidSlug(v) {
+				h.From = v
 			}
-			if v, ok := strings.CutPrefix(line, "after:"); ok {
-				if v = strings.TrimSpace(v); ValidSlug(v) {
-					after = v
-				}
-				continue
+		case "after":
+			if ValidSlug(v) {
+				h.After = v
 			}
-			inHeader = false
+		case "priority":
+			if v == "high" || v == "low" {
+				h.Priority = v
+			}
+		case "title":
+			if ValidName(v) {
+				h.Name = v
+			}
 		}
-		if line != "" {
-			title = line
-			return
+	}
+	for _, line := range strings.Split(body, "\n") {
+		if line = strings.TrimSpace(line); line != "" {
+			h.Title = line
+			break
 		}
 	}
 	return
@@ -192,14 +232,14 @@ func ledgered(repo string) map[string]bool {
 func load(repo, slug string, tagged map[string]bool) Card {
 	dir := filepath.Join(Root(repo), slug)
 	c := Card{Slug: slug, Dir: dir, Stage: stageOf(dir, tagged[slug])}
-	c.From, c.After, c.Title = parseTask(filepath.Join(dir, "task.md"))
+	h := parseTask(filepath.Join(dir, "task.md"))
+	c.From, c.After, c.Priority, c.Name, c.Title = h.From, h.After, h.Priority, h.Name, h.Title
 	if c.Title == "" {
 		c.Title = slug
 	}
 	c.Waiting = waiting(repo, c)
 	c.Parked, c.ParkedOn = parkedOf(dir)
 	c.Detail = detailOf(dir, c.Stage)
-	c.Approved = c.Stage == StagePlanned && approvedOf(dir)
 	c.Preview = previewOf(dir, c.Stage)
 	return c
 }

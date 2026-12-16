@@ -28,7 +28,7 @@ func isToolsCmd(args []string) bool {
 }
 
 func toolsUsage(w io.Writer) {
-	fmt.Fprintln(w, "usage: coop tools <exec|ls|up|stop|prune|rebuild|shell|home|grants|prepare> [args]")
+	fmt.Fprintln(w, "usage: coop tools <exec|ls|up|stop|prune|rebuild|shell|home|grants> [args]")
 }
 
 func runToolsCLI(args []string, stdout, stderr io.Writer) int {
@@ -63,17 +63,6 @@ func runToolsCLI(args []string, stdout, stderr io.Writer) int {
 			return 1
 		}
 		return toolsManage(sub, repo, stdout, stderr)
-	case "prepare":
-		if len(rest) != 1 {
-			fmt.Fprintln(stderr, "usage: coop tools prepare <repo>")
-			return 2
-		}
-		repo, err := toolsRepo(rest)
-		if err != nil {
-			fmt.Fprintln(stderr, "coop tools:", err)
-			return 1
-		}
-		return toolsPrepareRun(repo)
 	case "home":
 		repo, err := toolsRepo(rest)
 		if err != nil {
@@ -367,7 +356,7 @@ func toolsManage(sub, repo string, stdout, stderr io.Writer) int {
 // shim directory is resolved under home.
 // Failures here are fail-open by design: no shim directory, an untouched
 // PATH, and coop behaves exactly as it did before the toolbox existed.
-func newToolboxCmd(home, cfgPath string, detach bool) (func(dir, cmd string) string, error) {
+func newToolboxCmd(home, cfgPath string) (func(dir, cmd string) string, error) {
 	c, err := config.Load(cfgPath)
 	if err != nil && !os.IsNotExist(err) {
 		return nil, err
@@ -392,22 +381,10 @@ func newToolboxCmd(home, cfgPath string, detach bool) (func(dir, cmd string) str
 		return nil, err
 	}
 	return func(dir, cmd string) string {
-		if detach {
-			// A short-lived CLI would exit before a goroutine finished
-			// the image build, so the build runs in a setsid'd child of
-			// its own. Best-effort, as the goroutine is: a failed spawn
-			// leaves the shim directory empty.
-			_ = prepareSpawn([]string{exe, "tools", "prepare", dir}, detachedEnv(os.Environ()))
-		} else {
-			go prepareRepo(e, dir, exe)
-		}
+		go prepareRepo(e, dir, exe)
 		return toolbox.WithToolbox(cmd, toolbox.ShimDirIn(home, dir))
 	}, nil
 }
-
-// prepareSpawn starts the detached `coop tools prepare`; indirected so
-// tests record the argv instead of forking.
-var prepareSpawn = startDetached
 
 // prepareRepo builds the repo's image and writes its shims. Best-effort:
 // a failure leaves the shim directory empty and the session on host
@@ -419,26 +396,6 @@ func prepareRepo(e toolbox.Engine, dir, exe string) {
 	} else if len(missing) > 0 {
 		appendBuildLog(dir, missingToolsWarning(missing))
 	}
-}
-
-// toolsPrepareRun is the prepare verb's body; indirected so a test can see
-// the repo it was handed without building an image.
-var toolsPrepareRun = toolsPrepare
-
-// toolsPrepare is `coop tools prepare`: prepareRepo for a process whose
-// only job is to outlive the one that spawned it. Silent, always 0 —
-// failures land in build.log like the goroutine's do.
-func toolsPrepare(repo string) int {
-	e, _, err := toolsSettings()
-	if err != nil {
-		return 0
-	}
-	exe, err := os.Executable()
-	if err != nil {
-		return 0
-	}
-	prepareRepo(e, repo, exe)
-	return 0
 }
 
 // sessionSettingsPath writes the per-repo settings file a session on repo

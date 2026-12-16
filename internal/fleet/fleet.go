@@ -1,6 +1,7 @@
-// Package fleet is what the board's card launch and `coop work launch`
-// share: which prompt takes a card to its next step, what the session is
-// called, and how it is started and tagged.
+// Package fleet is what needs both tmux and the work store: the board's
+// card launch (which prompt takes a card to its next step, what the session
+// is called, how it is started and tagged), and `coop work next` and
+// `coop work take`, which rank the free cards and tag the caller's own pane.
 package fleet
 
 import (

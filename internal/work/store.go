@@ -10,11 +10,11 @@ import (
 	"time"
 )
 
-type AddOptions struct{ Slug, From, After string }
+type AddOptions struct{ Slug, From, After, Title string }
 
 // dockerignoreLines keep the store out of every toolbox image build context,
 // since the context is the .coop directory and the store lives inside it.
-var dockerignoreLines = []string{"work/", "ledger/", "commander/"}
+var dockerignoreLines = []string{"work/", "ledger/"}
 
 // ensureStore brings .coop/.dockerignore up to date, line-wise so an operator's
 // own entries survive and a second call changes nothing.
@@ -83,8 +83,7 @@ func checkRef(repo, field, slug string) error {
 // header line.
 func headerLike(text string) bool {
 	first, _, _ := strings.Cut(text, "\n")
-	first = strings.TrimSpace(first)
-	return strings.HasPrefix(first, "from:") || strings.HasPrefix(first, "after:")
+	return headerKey(strings.TrimSpace(first))
 }
 
 // explicitBase turns a caller's --slug into the card's base slug. A value
@@ -116,7 +115,14 @@ func Add(repo, text string, opts AddOptions, now time.Time) (Card, error) {
 	if err := checkRef(repo, "after", opts.After); err != nil {
 		return Card{}, err
 	}
+	opts.Title = strings.TrimSpace(opts.Title)
+	if opts.Title != "" && !ValidName(opts.Title) {
+		return Card{}, fmt.Errorf("invalid title %q: one line of at most %d characters", opts.Title, maxName)
+	}
 	base := NewSlug(text, now)
+	if opts.Title != "" {
+		base = NewSlug(opts.Title, now)
+	}
 	if opts.Slug != "" {
 		var err error
 		if base, err = explicitBase(opts.Slug, now); err != nil {
@@ -128,13 +134,16 @@ func Add(repo, text string, opts AddOptions, now time.Time) (Card, error) {
 	}
 
 	body := text + "\n"
-	if opts.From != "" || opts.After != "" {
+	if opts.From != "" || opts.After != "" || opts.Title != "" {
 		var h string
 		if opts.From != "" {
 			h += "from: " + opts.From + "\n"
 		}
 		if opts.After != "" {
 			h += "after: " + opts.After + "\n"
+		}
+		if opts.Title != "" {
+			h += "title: " + opts.Title + "\n"
 		}
 		body = h + "\n" + body
 	} else if headerLike(text) {
@@ -284,29 +293,6 @@ func LedgerDir(repo string) (string, error) {
 	return dir, ensureSelfIgnore(dir)
 }
 
-// RoundDir is the repo's machine-local commander directory, created
-// self-ignoring like LedgerDir.
-func RoundDir(repo string) (string, error) {
-	if err := ensureStore(repo); err != nil {
-		return "", err
-	}
-	dir := roundDirPath(repo)
-	if err := os.MkdirAll(dir, 0o755); err != nil {
-		return "", err
-	}
-	return dir, ensureSelfIgnore(dir)
-}
-
-func roundDirPath(repo string) string {
-	return filepath.Join(repo, ".coop", "commander")
-}
-
-// RoundFile is where the commander's approved round lives. Pure: readers
-// must not create the directory.
-func RoundFile(repo string) string {
-	return filepath.Join(roundDirPath(repo), "round.md")
-}
-
 type Claim struct {
 	Slug  string   `json:"slug"`
 	Date  string   `json:"date"` // run.md mtime, YYYY-MM-DD
@@ -382,9 +368,8 @@ func Grants() []string {
 	return []string{
 		"coop work add", "coop work ls", "coop work path",
 		"coop work run", "coop work claims", "coop work ledger",
-		"coop work unpark", "coop work launch", "coop work sessions",
-		"coop work watch", "coop work round", "coop work finished",
-		"coop work status", "coop work approve", "coop work note",
+		"coop work unpark", "coop work finished", "coop work note",
+		"coop work next", "coop work take", "coop work title",
 	}
 }
 
@@ -392,8 +377,7 @@ func Grants() []string {
 // hub.BashExactRule renders as exact-match rules beside the wildcard ones.
 func BareGrants() []string {
 	return []string{"coop work ls", "coop work claims", "coop work ledger",
-		"coop work sessions", "coop work watch", "coop work round",
-		"coop work finished", "coop work status"}
+		"coop work finished", "coop work next"}
 }
 
 // ErrRunning refuses removing a card whose run/run.md survives: the run

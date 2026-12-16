@@ -13,9 +13,9 @@ import (
 	"coop/internal/agent"
 )
 
-// codexSkipped are the skills with no Codex equivalent: the commander
-// leans on Claude Code's /loop.
-var codexSkipped = map[string]bool{"commander": true}
+// codexSkipped are the skills with no Codex equivalent, such as one that
+// leans on a Claude Code-only command. There are none today.
+var codexSkipped = map[string]bool{}
 
 var nameLine = regexp.MustCompile(`(?m)^name:[ \t]*(\S+)[ \t]*$`)
 

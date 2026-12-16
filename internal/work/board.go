@@ -60,7 +60,10 @@ func Boards(repos []string) []RepoBoard {
 			if ci.Parked != cj.Parked {
 				return !ci.Parked
 			}
-			return stageRank(ci.Stage) < stageRank(cj.Stage)
+			if ri, rj := stageRank(ci.Stage), stageRank(cj.Stage); ri != rj {
+				return ri < rj
+			}
+			return PriorityRank(ci.Priority) < PriorityRank(cj.Priority)
 		})
 		for _, c := range b.Cards {
 			if c.Waiting || c.Parked {
